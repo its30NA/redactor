@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-03
+
 ### Added
 
 - The desktop app on macOS and Linux (X11 and Wayland), in preview: machine-tested, little hand use yet.
@@ -353,7 +355,8 @@ Rust.
   before it is copied.
 - The engine, the wire crate and `scrub` forbid `unsafe` code.
 
-[Unreleased]: https://github.com/its30NA/redactor/compare/v2.1.1...main
+[Unreleased]: https://github.com/its30NA/redactor/compare/v2.2.0...main
+[2.2.0]: https://github.com/its30NA/redactor/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/its30NA/redactor/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/its30NA/redactor/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/its30NA/redactor/releases/tag/v2.0.0
