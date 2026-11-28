@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'vitest';
 // The shell runs this at document start (first_frame.rs `page_theme_script`), where the
 // webview may not have created <html> yet (F16: WebView2 showed a dark frame on Light).
 const source = readFileSync(resolve(__dirname, '../../../src-tauri/src/page_theme.js'), 'utf8');
+// eslint-disable-next-line no-new-func -- runs the shell's script text as the webview does: evaluated
 const run = (theme: string) => new Function(source.replaceAll('__THEME__', theme))();
 
 afterEach(() => {
