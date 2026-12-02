@@ -111,8 +111,9 @@
 
   --z-aurora: 0;
   --z-app: 1;
-  --z-toast: 40;
   --z-sheet: 50;
+  /* Above sheets and dialogs (sheet + 2): a toast's Scrub now must stay pressable with Settings open. */
+  --z-toast: 60;
 }
 
 :root[data-theme='dark'] {

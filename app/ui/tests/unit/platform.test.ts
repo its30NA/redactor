@@ -236,9 +236,9 @@ describe('scrubRowDesc', () => {
     expect(scrubRowDesc(info())).toBe('From any app, without opening the window.');
     expect(scrubRowDesc(null)).toBe('From any app, without opening the window.');
   });
-  test('needs focus: the window comes to the front first', () =>
+  test('needs focus: the scrub waits for the window, it does not promise to raise it', () =>
     expect(scrubRowDesc(info({ clipboardNeedsFocus: true }))).toBe(
-      'From any app. On this desktop the window comes to the front first.',
+      "From any app. The scrub runs once Redactor's window is in front.",
     ));
 });
 
@@ -250,8 +250,8 @@ describe('firstRunHotkeyDesc', () => {
     expect(firstRunHotkeyDesc(info())).toBe('Scrubs the clipboard in place, without opening this window.');
     expect(firstRunHotkeyDesc(null)).toBe('Scrubs the clipboard in place, without opening this window.');
   });
-  test('needs focus: the window comes forward first', () =>
+  test('needs focus: the scrub waits for this window, it does not promise to raise it', () =>
     expect(firstRunHotkeyDesc(info({ clipboardNeedsFocus: true }))).toBe(
-      'Brings this window forward, then scrubs the clipboard.',
+      'Scrubs the clipboard once this window is in front.',
     ));
 });

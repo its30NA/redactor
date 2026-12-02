@@ -116,18 +116,21 @@ export const hotkeyCommandLine = (info: Pick<AppInfo, 'hotkey'> | null): string 
     ? "Scrub the clipboard with a shortcut you add in your desktop's keyboard settings (see Settings)."
     : null;
 
-/** Why the hotkey brings the window forward (the row above says that it does), or null where the clipboard works in the background. */
+/** Why the scrub waits for the window (the row above says that it does), or null where the clipboard works in the background. */
 export const focusNote = (info: Pick<AppInfo, 'clipboardNeedsFocus'> | null): string | null =>
   info?.clipboardNeedsFocus === true ? 'Redactor can reach the clipboard only while its window is in front.' : null;
 
-/** The Settings row "Scrub the clipboard": where the clipboard needs focus, the window comes to the front. */
+/**
+ * The Settings row "Scrub the clipboard": where the clipboard needs focus, the scrub waits for the window.
+ * It does not promise that the window comes forward: WSLg cannot raise it, GNOME may refuse.
+ */
 export const scrubRowDesc = (info: Pick<AppInfo, 'clipboardNeedsFocus'> | null): string =>
   info?.clipboardNeedsFocus === true
-    ? 'From any app. On this desktop the window comes to the front first.'
+    ? "From any app. The scrub runs once Redactor's window is in front."
     : 'From any app, without opening the window.';
 
-/** The welcome card's line under the keycaps: where the clipboard needs focus, the window comes forward. */
+/** The welcome card's line under the keycaps: where the clipboard needs focus, the scrub waits for the window. */
 export const firstRunHotkeyDesc = (info: Pick<AppInfo, 'clipboardNeedsFocus'> | null): string =>
   info?.clipboardNeedsFocus === true
-    ? 'Brings this window forward, then scrubs the clipboard.'
+    ? 'Scrubs the clipboard once this window is in front.'
     : 'Scrubs the clipboard in place, without opening this window.';

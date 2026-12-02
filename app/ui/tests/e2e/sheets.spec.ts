@@ -248,6 +248,29 @@ test.describe('clipboard-scrubbed event', () => {
     await expect(expired).toHaveCount(0);
     await expect(page.locator('.toast', { hasText: 'Clipboard scrubbed' })).toBeVisible();
   });
+
+  test('Scrub now on a toast can be pressed while Settings is open', async ({ page, problems: _ }) => {
+    // Hand test E (WSLg, 2026-12-02): "Click to finish the scrub" sat under the Settings scrim.
+    await openApp(page);
+    await page.getByTestId('settings-open').click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await expect(settings).toBeVisible();
+    await page.evaluate(() =>
+      window.__REDACTOR_MOCK__?.emit('clipboard-scrubbed', { status: 'needsClick', removed: 0, byLabel: [], historyCleaned: false, press: 1 }),
+    );
+    const button = page.locator('.toast', { hasText: 'Click to finish the scrub' }).getByRole('button', { name: 'Scrub now' });
+    await expect(button).toBeVisible();
+    // What a click at the button's centre lands on: the button, not the sheet's scrim or panel.
+    const onTop = await button.evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return hit !== null && b.contains(hit);
+    });
+    expect(onTop).toBe(true);
+    await button.click();
+    await expect(page.locator('.toast', { hasText: 'Clipboard scrubbed' })).toBeVisible();
+    await expect(settings).toBeVisible();
+  });
 });
 
 test.describe('wipe event', () => {

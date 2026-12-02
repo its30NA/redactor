@@ -14,9 +14,9 @@ const FIRST_RUN_COMMAND_LINE =
   "Scrub the clipboard with a shortcut you add in your desktop's keyboard settings (see Settings).";
 const FOCUS_NOTE = 'Redactor can reach the clipboard only while its window is in front.';
 const SCRUB_ROW = 'From any app, without opening the window.';
-const SCRUB_ROW_FOCUS = 'From any app. On this desktop the window comes to the front first.';
+const SCRUB_ROW_FOCUS = "From any app. The scrub runs once Redactor's window is in front.";
 const FIRST_RUN_HOTKEY = 'Scrubs the clipboard in place, without opening this window.';
-const FIRST_RUN_HOTKEY_FOCUS = 'Brings this window forward, then scrubs the clipboard.';
+const FIRST_RUN_HOTKEY_FOCUS = 'Scrubs the clipboard once this window is in front.';
 const LOCK_DESC = 'Lock signals from logind or a screen saver, and suspend. Lockers that send none go unseen.';
 const LOCK_NOTE =
   'No lock signal found on this desktop: a screen lock does not wipe. Suspend and the idle timer still do.';
@@ -140,7 +140,7 @@ test.describe('Wayland', () => {
     await expect(plain.getByTestId('scrub-row-desc')).toHaveText(SCRUB_ROW);
   });
 
-  test('where_the_clipboard_needs_focus_the_first_run_card_says_the_window_comes_forward', async ({
+  test('where_the_clipboard_needs_focus_the_first_run_card_says_the_scrub_waits_for_the_window', async ({
     page,
     problems: _,
   }) => {

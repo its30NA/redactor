@@ -33,7 +33,8 @@ All notable changes to this project are documented here. The format follows
   scrubbed" or "Clipboard not scrubbed" with a **Scrub now** button. Where the desktop takes Redactor's
   text only after a click in its window (a copy came in while the window stayed in front, seen on WSLg),
   the notice says "Click to finish the scrub", and **Scrub now** is that click. A failed notice leaves after
-  a later result or 10 minutes.
+  a later result or 10 minutes. Notices show above Settings and the other sheets, so **Scrub now** works
+  with them open.
 - The command palette has "Scrub the clipboard now", also over an open sheet. Esc on a focused notice
   dismisses only that notice.
 - A hotkey that could not be set at start, or that the desktop dropped, shows as "Not active: pick another
@@ -122,8 +123,9 @@ macOS:
 
 Linux:
 
-- On GNOME, Weston and WSLg the clipboard works only with Redactor's window in front: the hotkey brings
-  the window forward first and gives up after 30 seconds. WSLg shows no notifications.
+- On GNOME, Weston and WSLg the clipboard works only with Redactor's window in front: the hotkey asks for
+  the window to come forward, scrubs once it is in front and gives up after 30 seconds. WSLg cannot raise
+  the window and GNOME may refuse: then click it. WSLg shows no notifications.
 - Where the desktop has no shortcut service (sway, older GNOME and KDE, WSLg), you bind the command
   Settings shows in the desktop's own keyboard settings. GNOME 48+ and KDE Plasma 6 ask once to allow the
   key and may change it. A shortcut the desktop drops is reported once and not set again by itself.
