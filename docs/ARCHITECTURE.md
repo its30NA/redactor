@@ -253,9 +253,9 @@ and Redactor uses that one.
   KWin the race was not reached).
 - **On exit** the selection we set is dropped with our connection. No protocol hands it to a clipboard
   manager. A desktop with one may already hold a copy; sway has none, and the text is gone.
-  `quit_drops_our_selection_on_sway` records what happens. <!-- PENDING hand test: whether WSLg keeps text
-  Redactor put on the clipboard after it quits (hand test H); WSLg uses the focused-window clipboard below,
-  which has no `keep_after_exit` either. -->
+  `quit_drops_our_selection_on_sway` records what happens. WSLg, which uses the focused-window clipboard
+  below (no `keep_after_exit` either), keeps the text: it still pasted in Windows after Redactor quit and
+  10 s later (hand test H, 2026-12-02).
 
 #### The focused-window clipboard (`wayland/focused.rs`)
 
@@ -291,18 +291,23 @@ access, because a Wayland client can only read the selection while its window ha
   notification "Not scrubbed. Redactor's window did not come to the front in time." is sent; the window
   shows "Not scrubbed" with a **Scrub now** button, at expiry and again at the next focus within 10 min
   (`UNSEEN_FOR`, once). Pinned by `pending_scrub_runs_once_on_focus`, `pending_scrub_lapses_after_30_s`
-  and `second_press_rearms_not_doubles`. <!-- PENDING hand test: WSLg, window minimised (hand test D/D2).
-  WSLg has no notification service, so an expired scrub shows only in the window, once it is back. Two
-  minimised runs on an older build left the clipboard raw; the cause is probably the 30 s wait but is not
-  proven. -->
-  <!-- PENDING hand test: click race (hand test G): who wins when the user clicks another window right after
-  the command. The code never runs a scrub on a stale clipboard or twice for one press. -->
+  and `second_press_rearms_not_doubles`. WSLg has no notification service, so an expired scrub shows only
+  in the window, once it is back. Hand test D2 (WSLg, 2026-11-28) settled the minimised case: a restore
+  within 30 s scrubbed; after 30 s the clipboard stayed raw and the window showed "Not scrubbed" with
+  **Scrub now**, which then scrubbed. Hand test G (WSLg, 2026-12-02), a click on another window 0.7 s after
+  the press: Redactor never got the keyboard focus, so nothing was read and "Not scrubbed" came at 30 s;
+  back in Redactor at 3.7 s, one read and one write; two presses 0.1 s apart, one scrub; a new copy made
+  while waiting was the one scrubbed, the older one never came back.
 - **`REDACTOR_WAYLAND_FOCUSED=1`** makes `wayland_platform()` choose this clipboard even where data-control
   exists. It can only take a capability away, so it is safe in shipped code. CI needs it: the focused path is
   smoked on sway with it, because headless Weston gives no window focus.
-- On WSLg (Weston) the window counts as focused while a Windows app is in front, so a press scrubs at once
-  and never arms a pending scrub; the window does not come forward and no desktop notification shows, only
-  the window's own toast (hand test C).
+- On WSLg (Weston) a click into a Windows app takes the keyboard focus from the window
+  (`wl_keyboard.leave`), so a press after it arms a pending scrub, and the user clicks the window: WSLg
+  offers no `xdg_activation`, so the window cannot come forward by itself. A press while the window still
+  has the focus scrubs at once; if the copy came in while the window stayed in front untouched, that write
+  is refused and the window asks for the click (`needsClick`, above). No desktop notification shows, only
+  the window's own toast (hand tests C, D2 and G, 2026-11-28 and 2026-12-02; the 2026-11-18 note that the
+  window stays focused behind a Windows app was wrong).
 
 #### The hotkey on Wayland
 

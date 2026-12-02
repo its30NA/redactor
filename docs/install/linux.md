@@ -109,7 +109,7 @@ Wayland when `WAYLAND_DISPLAY` is set, also if `DISPLAY` is set too.
 | Desktop | Reading and scrubbing the clipboard | The hotkey |
 |---|---|---|
 | **sway and other wlroots desktops (Hyprland: expected, not tested), KDE Plasma** | Works in the background: you can press the hotkey from any window. | See below. |
-| **GNOME, Weston, WSLg (Windows)** | Works only **while the Redactor window is in front**. The hotkey brings the window forward first, then scrubs (on WSLg it scrubs at once, unless the window is minimised). | See below. |
+| **GNOME, Weston, WSLg (Windows)** | Works only **while the Redactor window is in front**. The scrub runs once the window is in front: the hotkey asks for it to come forward (GNOME may refuse, WSLg cannot), and a click in the window starts it. | See below. |
 
 These desktops do not let an app read the clipboard in the background, which is why the second row is
 different. Redactor does not work around that: it asks for its window to come forward instead.
@@ -161,13 +161,13 @@ Which of these you get depends on the desktop. Settings shows which one.
    window shows the result once it is up. Where the clipboard needs the window in front, it waits for the
    window first (see the next paragraph).
 
-   Where the clipboard works only with the window in front, the command also brings the window forward and
-   scrubs when it is in front. It waits up to 30 seconds; time the computer spends asleep counts. If the
+   Where the clipboard works only with the window in front, the command also asks for the window to come
+   forward and scrubs once it is in front. It waits up to 30 seconds; time the computer spends asleep counts. If the
    window is not in front by then, Redactor gives up and tells you with a desktop notification: "Not
    scrubbed. Redactor's window did not come to the front in time." The window says "Not scrubbed" too, with
    a **Scrub now** button, at once if it is on screen and again when you next bring it forward (within 10
-   minutes). The clipboard is left as it was. GNOME may refuse to pull a window forward; the scrub then
-   happens when you click the window.
+   minutes). The clipboard is left as it was. GNOME may refuse to pull a window forward and WSLg cannot;
+   the scrub then happens when you click the window.
 
 With **Strip invisible characters** on (the default), the hotkey also removes zero-width, bidi and tag
 characters from a copy with no secret in it, and says "Hidden characters removed".
@@ -177,8 +177,8 @@ characters from a copy with no secret in it, and says "Hidden characters removed
 - **After you quit Redactor, the scrubbed text may be gone from the clipboard.** On sway and other desktops
   without a clipboard manager, the clipboard belongs to the app that copied: when Redactor quits, the text it
   put there goes with it. On KDE Plasma this is not tested; Plasma's clipboard manager may keep a copy. Paste
-  before you quit, or run a clipboard manager. <!-- PENDING hand test: whether text Redactor put on the
-  clipboard survives quitting on WSLg (hand test H). Write what it does once it has been tried. -->
+  before you quit, or run a clipboard manager. On WSLg the scrubbed text stays: it still pastes after
+  Redactor quits (tried by hand).
 - **A copy made in the very same instant can lose.** If you copy something just before Redactor puts the
   scrubbed text on the clipboard, your copy can be overwritten. Wayland has no way to lock the clipboard for
   that moment. The window is very small (one wake-up of Redactor's clipboard thread). A test tries the race
@@ -190,18 +190,18 @@ characters from a copy with no secret in it, and says "Hidden characters removed
   copying by itself) is scrubbed only after a click in the window: the desktop takes Redactor's text only
   with an input newer than that copy (seen on WSLg). The window then says "Click to finish the scrub";
   **Scrub now** finishes it.
-- **WSLg shows no desktop notifications and does not bring the window forward.** The command does scrub
-  (tried by hand on WSLg), but the result shows only as a notice inside Redactor's window. If the window is
-  behind other windows, you see nothing. Check by pasting.
-- **WSLg with the window minimised: the scrub may not happen, and you learn it only in the window.** The
-  command waits 30 seconds for the window to be in front. Then the window says "Not scrubbed", with a
-  **Scrub now** button, when you bring it back within 10 minutes. Keep the window open (not minimised) when
-  you use the command on WSLg.
-  <!-- PENDING hand test: WSLg, window minimised (hand test D/D2). Two runs left the clipboard raw; the
-  cause is probably the 30 s wait but is not proven, and a fix may come. Reword when settled. -->
+- **WSLg shows no desktop notifications and does not bring the window forward.** After the command, click
+  Redactor's window within 30 seconds: the scrub runs then, and the result shows only as a notice inside
+  the window. If the window is behind other windows, you see nothing. Check by pasting. (Tried by hand on
+  WSLg.)
+- **WSLg with the window minimised: restore it within 30 seconds.** The command waits 30 seconds for the
+  window to be in front. Restore it and click in it in time, and it scrubs. Later, the clipboard is left as
+  it was, and the window says "Not scrubbed", with a **Scrub now** button, when you bring it back within 10
+  minutes. (Tried by hand on WSLg.)
 - **Clicking away right after the command.** If you click another window just after pressing the hotkey,
-  the window may not stay in front. <!-- PENDING hand test: who wins, the click or Redactor (hand test G).
-  Write what happened. The code never scrubs an old copy and never scrubs twice for one press. -->
+  the window does not stay in front, and the scrub waits for it. Come back to Redactor's window within 30
+  seconds and it scrubs once, what is on the clipboard then (also a copy you made in the meantime);
+  otherwise it says "Not scrubbed". Pressing twice quickly still scrubs once. (Tried by hand on WSLg.)
 - **A shortcut the desktop refuses.** If the shortcut service refuses the key you pick in Settings, no
   hotkey is set at all. Settings keeps showing the old key, marked "Not active: pick another key.", and
   the reason ("Your desktop did not accept ... No hotkey is set now; pick another in Settings.") stays

@@ -247,7 +247,8 @@ which a middle click pastes. Redactor reads and scrubs only the clipboard. Text 
 pasteable with a middle click, raw.
 
 **Desktops where the clipboard needs the window in front** (GNOME, Weston, WSLg). The hotkey or
-`--scrub-clipboard` brings the window forward and scrubs when it is in front. Until then the raw text
+`--scrub-clipboard` asks for the window to come forward (GNOME may refuse, WSLg cannot) and scrubs once
+it is in front. Until then the raw text
 is on the clipboard and can be pasted. The wait ends after 30 seconds (time asleep counts): the clipboard
 is left raw, a desktop notification says "Not scrubbed", and the window shows it with **Scrub now** (at
 once, and again when you next bring it forward within 10 minutes). WSLg shows no notifications. The

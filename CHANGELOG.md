@@ -155,8 +155,6 @@ These were tested by machines only, or not at all. Tell us what you find.
   started only in CI's clean containers.
 - The Flatpak's tray, notifications, shortcut service and lock signals inside the sandbox.
 - GNOME and KDE Plasma end to end, including their shortcut dialogs; Hyprland.
-- On WSLg: the hotkey command with the window minimised, clicking another window right after it, and
-  whether the scrubbed text stays on the clipboard after quitting.
 - Handing the clipboard to a real clipboard manager on X11 (GNOME, KDE, Xfce) when Redactor quits.
 - The first frame's colour on Windows and on a real Mac, also with the system theme on a light desktop.
 
