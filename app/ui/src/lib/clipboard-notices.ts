@@ -2,8 +2,9 @@
  * The window's toasts for a hotkey, tray or `--scrub-clipboard` scrub. Where the clipboard needs
  * the window in front, a press first waits for it: the wait shows until the result or the expiry
  * replaces it. An expiry stays until dismissed (the desktop may drop its notification) and offers
- * "Scrub now", an explicit scrub of whatever the clipboard holds then; so does a failed scrub,
- * until a later result replaces it or it is ten minutes old.
+ * "Scrub now", an explicit scrub of whatever the clipboard holds then; so does a scrub that left
+ * the clipboard raw (it failed, or the desktop wants a click first, which "Scrub now" is), until a
+ * later result replaces it or it is ten minutes old.
  *
  * A result's words are the shell's notification's (`scrubWords`, pinned on both sides by
  * `app/src-tauri/tests/fixtures/scrub_notices.json`): the toast shows the title over the detail.
@@ -38,14 +39,18 @@ let expired: number | null = null;
 let covered = 0;
 
 /**
- * The "Clipboard not scrubbed" toast on screen, if any, and the press its scrub covered. A result
- * of a later press retires it (a later failure replaces it), and it leaves on its own after
- * `FAILED_FOR`, so a window that sat in the tray for hours does not show a stale warning.
+ * The toast of a scrub that left the clipboard raw (`stillRaw`) on screen, if any, and the press
+ * its scrub covered. A result of a later press retires it (a later raw one replaces it), and it
+ * leaves on its own after `FAILED_FOR`, so a window that sat in the tray for hours does not show
+ * a stale warning.
  */
 let failed: { id: number; press: number; timer: ReturnType<typeof setTimeout> } | null = null;
 
 /** How long a failed scrub's toast stays at most: the shell's UNSEEN_FOR for an expiry. */
 const FAILED_FOR = 10 * 60_000;
+
+/** The scrub left the clipboard raw: its toast stays and offers "Scrub now". */
+const stillRaw = (status: ClipboardStatus) => status === 'error' || status === 'needsClick';
 
 function retireFailed(): void {
   if (failed === null) return;
@@ -110,6 +115,8 @@ export function scrubWords(s: ScrubResult): ScrubWords {
       return { title: 'Left alone', detail: 'A password manager marked that copy private.' };
     case 'tooLarge':
       return { title: 'Left alone', detail: 'The clipboard text is larger than 20 MiB.' };
+    case 'needsClick':
+      return { title: 'Click to finish the scrub', detail: "The desktop needs a click in Redactor's window first: press Scrub now." };
     case 'error':
       return { title: 'Clipboard not scrubbed', detail: 'It could not be read, or it changed during the scrub.' };
   }
@@ -129,6 +136,7 @@ const TONE: Record<ClipboardStatus, ToastTone> = {
   empty: 'info',
   protected: 'warning',
   tooLarge: 'warning',
+  needsClick: 'warning',
   error: 'error',
 };
 
@@ -138,17 +146,17 @@ function showResult(s: ScrubResult): void {
   const press = pressOf(s);
   if (press !== null) covered = Math.max(covered, press);
   if (press === null || press >= pendingPress) replacePending(null);
-  if (failed !== null && (press === null || press > failed.press || s.status === 'error')) retireFailed();
+  if (failed !== null && (press === null || press > failed.press || stillRaw(s.status))) retireFailed();
   // A status this page does not know (a newer shell) shows nothing rather than a blank toast.
   if (!Object.hasOwn(TONE, s.status)) return;
   const words = scrubWords(s);
-  if (s.status !== 'error') {
+  if (!stillRaw(s.status)) {
     toasts.show({ tone: TONE[s.status], ...words });
     return;
   }
   // The clipboard is still raw: stay until dismissed (the desktop may drop its notification), a
   // later result, or FAILED_FOR.
-  const id = toasts.show({ tone: 'error', ...words, duration: 0, action: scrubNow });
+  const id = toasts.show({ tone: TONE[s.status], ...words, duration: 0, action: scrubNow });
   const timer = setTimeout(() => {
     if (failed?.id === id) retireFailed();
   }, FAILED_FOR);

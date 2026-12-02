@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use contract::{unique, OtherApp};
 use gtk::glib;
 use gtk::prelude::*;
-use redactor_app::clipscrub::{ClipText, Clipboard};
+use redactor_app::clipscrub::{ClipText, Clipboard, Written};
 use redactor_app::platform::linux::wayland::FocusedClipboard;
 use redactor_app::platform::SystemClipboard;
 use virtual_keyboard::VirtualKeyboard;
@@ -283,7 +283,8 @@ fn inactive_window_refuses_read_and_write() {
 }
 
 /// A copy that came after the window's last input (here: through data-control, with no input
-/// since): the compositor refuses our copy. The write says so, the other copy stays, and our
+/// since; on WSLg: a Windows copy while our window stays in front): the compositor refuses our
+/// copy. The write says so, as a refusal until the next click, the other copy stays, and our
 /// reads see it, not the text GTK had offered.
 #[test]
 #[ignore = "needs a throwaway Wayland compositor: tools/ci/wayland-tests.sh"]
@@ -296,6 +297,8 @@ fn refused_copy_is_an_error_and_the_other_copy_stays() {
     other.copy_text(&text);
     let seq = cb.sequence();
 
+    assert_eq!(cb.write_outcome("ours", seq), Ok(Written::NeedsClick));
+    assert_eq!(other.paste().as_deref(), Some(text.as_str()));
     assert!(cb.write_if_unchanged("ours", seq).is_err());
     assert!(cb.write_text("ours").is_err());
     assert_eq!(other.paste().as_deref(), Some(text.as_str()));

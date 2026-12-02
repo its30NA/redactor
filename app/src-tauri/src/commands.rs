@@ -467,6 +467,7 @@ mod tests {
             (ClipStatus::Empty, "empty"),
             (ClipStatus::Protected, "protected"),
             (ClipStatus::TooLarge, "tooLarge"),
+            (ClipStatus::NeedsClick, "needsClick"),
             (ClipStatus::Error, "error"),
         ] {
             assert_eq!(serde_json::to_value(status).unwrap(), name);

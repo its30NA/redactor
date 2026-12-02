@@ -267,6 +267,14 @@ access, because a Wayland client can only read the selection while its window ha
   Each operation first catches up with the compositor (a round trip, then every pending GDK event), then
   checks the window, in one main-thread step. Pinned by `inactive_window_refuses_read_and_write`.
 - The sequence number is the count of GTK `owner-change` signals.
+- **A write the compositor refuses** (no `owner-change` echo within the round trip) is taken back in GTK
+  and is an error, except through `write_outcome`, which says `Written::NeedsClick`. Weston (WSLg) and
+  wlroots refuse a selection whose serial, that of the window's last input, is older than the current
+  selection's: a copy that came in while the window stayed in front and untouched (on WSLg a Windows copy
+  through the RDP bridge). The scrub then reports `needsClick`, "Click to finish the scrub", and the
+  window's **Scrub now** is the click whose newer serial the compositor takes. Pinned by
+  `refused_copy_is_an_error_and_the_other_copy_stays` and
+  `a_write_refused_until_a_click_asks_for_one_and_leaves_the_clipboard`.
 - Text moves as bytes, as the sender offered it, so CRLF stays CRLF.
 - GTK keeps its own copy of text it read, which Redactor cannot zeroize, and it reads an oversized copy fully
   before the 20 MiB check can refuse it. Both are known limits. GTK's waits have no deadline of their own: a

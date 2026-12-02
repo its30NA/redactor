@@ -90,6 +90,11 @@ export interface ScanResponse {
  * rewritten when something was removed, and left as it was when `removed` is 0.
  */
 /** `stripped`: no secret, but hidden (zero-width, bidi, tag) characters were removed and written back. */
+/**
+ * `needsClick`: nothing was written; the desktop takes the scrubbed text only after a click in the
+ * window (Wayland without data-control, after a copy that came in with no input since). "Scrub
+ * now" is that click.
+ */
 export type ClipboardStatus =
   | 'cleaned'
   | 'unverified'
@@ -98,6 +103,7 @@ export type ClipboardStatus =
   | 'empty'
   | 'protected'
   | 'tooLarge'
+  | 'needsClick'
   | 'error';
 
 export interface ClipboardScrub {

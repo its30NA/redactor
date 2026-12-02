@@ -56,8 +56,34 @@ describe('scrub results', () => {
     }
     // Every status the shell sends is in the table.
     expect([...statuses].sort()).toEqual(
-      (['cleaned', 'unverified', 'stripped', 'clean', 'empty', 'protected', 'tooLarge', 'error'] satisfies ClipboardStatus[]).sort(),
+      (['cleaned', 'unverified', 'stripped', 'clean', 'empty', 'protected', 'tooLarge', 'needsClick', 'error'] satisfies ClipboardStatus[]).sort(),
     );
+  });
+
+  test('a write the desktop refused until a click asks for one and offers Scrub now', async () => {
+    await backend.emit('clipboard-scrubbed', result('needsClick'));
+    const notice = toasts.items.at(-1)!;
+    expect(notice).toMatchObject({
+      tone: 'warning',
+      title: 'Click to finish the scrub',
+      detail: "The desktop needs a click in Redactor's window first: press Scrub now.",
+      duration: 0,
+    });
+    expect(notice.action?.label).toBe('Scrub now');
+    toasts.act(notice.id);
+    expect(backend.calls.at(-1)?.cmd).toBe('scrub_clipboard');
+    expect(toasts.items.some((t) => t.id === notice.id)).toBe(false);
+  });
+
+  test('a click request is replaced like a failure: by a later result, or by a later failure', async () => {
+    await backend.emit('clipboard-scrubbed', result('needsClick', 0, 1));
+    await backend.emit('clipboard-scrubbed', result('cleaned', 1, 2));
+    expect(titles()).toEqual(['Clipboard scrubbed']);
+    await backend.emit('clipboard-scrubbed', result('needsClick', 0, 3));
+    await backend.emit('clipboard-scrubbed', result('error', 0, 4));
+    expect(titles()).toEqual(['Clipboard scrubbed', 'Clipboard not scrubbed']);
+    await backend.emit('clipboard-scrubbed', result('needsClick', 0, 5));
+    expect(titles()).toEqual(['Clipboard scrubbed', 'Click to finish the scrub']);
   });
 
   test('a scrub that failed says so', async () => {

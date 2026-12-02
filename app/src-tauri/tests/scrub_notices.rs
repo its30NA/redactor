@@ -14,7 +14,7 @@ struct Case {
     detail: String,
 }
 
-const STATUSES: [ClipStatus; 8] = [
+const STATUSES: [ClipStatus; 9] = [
     ClipStatus::Cleaned,
     ClipStatus::Unverified,
     ClipStatus::Stripped,
@@ -22,6 +22,7 @@ const STATUSES: [ClipStatus; 8] = [
     ClipStatus::Empty,
     ClipStatus::Protected,
     ClipStatus::TooLarge,
+    ClipStatus::NeedsClick,
     ClipStatus::Error,
 ];
 

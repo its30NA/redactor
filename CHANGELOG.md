@@ -30,8 +30,10 @@ All notable changes to this project are documented here. The format follows
   app's full path and a Copy button, to bind in the desktop's keyboard settings.
 - Scrub notices in the window, next to the desktop notification: the result of every scrub, "Waiting for
   Redactor's window to scrub the clipboard…" where the clipboard needs the window in front, and "Not
-  scrubbed" or "Clipboard not scrubbed" with a **Scrub now** button. A failed notice leaves after a later
-  result or 10 minutes.
+  scrubbed" or "Clipboard not scrubbed" with a **Scrub now** button. Where the desktop takes Redactor's
+  text only after a click in its window (a copy came in while the window stayed in front, seen on WSLg),
+  the notice says "Click to finish the scrub", and **Scrub now** is that click. A failed notice leaves after
+  a later result or 10 minutes.
 - The command palette has "Scrub the clipboard now", also over an open sheet. Esc on a focused notice
   dismisses only that notice.
 - A hotkey that could not be set at start, or that the desktop dropped, shows as "Not active: pick another

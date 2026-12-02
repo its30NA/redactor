@@ -186,6 +186,10 @@ characters from a copy with no secret in it, and says "Hidden characters removed
 - **Where the window must be in front,** a copy over 20 MiB is refused, but the window's toolkit has to read
   all of it first, so that takes a moment. The toolkit also keeps its own copy of the text for as long as the
   window lives; Redactor cannot wipe that one.
+- **A copy that arrives while Redactor's window stays in front** (a script, `clip.exe`, a password manager
+  copying by itself) is scrubbed only after a click in the window: the desktop takes Redactor's text only
+  with an input newer than that copy (seen on WSLg). The window then says "Click to finish the scrub";
+  **Scrub now** finishes it.
 - **WSLg shows no desktop notifications and does not bring the window forward.** The command does scrub
   (tried by hand on WSLg), but the result shows only as a notice inside Redactor's window. If the window is
   behind other windows, you see nothing. Check by pasting.

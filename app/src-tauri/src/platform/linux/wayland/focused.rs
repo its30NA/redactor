@@ -16,7 +16,8 @@
 //! The compositor tells a client about the selection only while it has focus: a copy made while
 //! the app is in the background counts once its window is active again, before the first read.
 //! `write_if_unchanged` compares and sets in one main-thread step, so no GTK event runs in
-//! between. A write waits for the compositor's echo; a refused copy is an error.
+//! between. A write waits for the compositor's echo; a refused copy is an error, which
+//! `write_outcome` tells apart as [`Written::NeedsClick`].
 //!
 //! Text moves as bytes, as the sender offered them: GTK's own text calls would turn CRLF into LF
 //! on the way in and LF into CRLF on the way out. Our text stays ours until GTK lets go of the
@@ -38,7 +39,7 @@ use gtk::{gdk, glib};
 use zeroize::Zeroizing;
 
 use super::{hint_value_is_secret, lost, HINT_BYTES, PASSWORD_HINT, TEXT_MIMES};
-use crate::clipscrub::{text_from_utf8, ClipError, ClipText, Clipboard};
+use crate::clipscrub::{text_from_utf8, ClipError, ClipText, Clipboard, Written};
 use crate::platform::SystemClipboard;
 
 /// How long the main thread gets to run an operation.
@@ -173,17 +174,19 @@ fn read_now(clipboard: &gtk::Clipboard) -> Result<ClipText, ClipError> {
 }
 
 /// Makes `text` the selection and waits for the compositor's echo, which comes within the
-/// round trip.
+/// round trip. True: the compositor took it.
 ///
-/// No echo: the compositor refused the copy. wlroots and Weston refuse one whose serial (that of
-/// the window's last input) is older than the current selection's. GTK still takes its own
-/// text for the clipboard then and would read it back: it lets go of it again (its request to
-/// clear carries the same refused serial), and the write fails.
+/// No echo (false): the compositor refused the copy. wlroots and Weston refuse one whose serial
+/// (that of the window's last input) is older than the current selection's: a copy came in
+/// after the user's last click or key press here (on WSLg, a Windows copy while our window
+/// stays in front). The next input brings a newer serial. GTK still takes its own text for the
+/// clipboard then and would read it back: it lets go of it again (its request to clear carries
+/// the same refused serial).
 fn set_now(
     clipboard: &gtk::Clipboard,
     shared: &Shared,
     text: Zeroizing<String>,
-) -> Result<(), ClipError> {
+) -> Result<bool, ClipError> {
     let before = shared.changes.load(Ordering::SeqCst);
     let targets: Vec<gtk::TargetEntry> = TEXT_MIMES
         .iter()
@@ -198,10 +201,10 @@ fn set_now(
     }
     catch_up();
     if shared.changes.load(Ordering::SeqCst) != before {
-        return Ok(());
+        return Ok(true);
     }
     clipboard.clear();
-    Err(ClipError)
+    Ok(false)
 }
 
 /// True when the password-manager hint says `secret`, and also when it cannot be read or is
@@ -233,14 +236,26 @@ impl Clipboard for FocusedClipboard {
         })
     }
 
+    /// A copy the compositor refused is an error here.
     fn write_if_unchanged(&self, text: &str, seq: u32) -> Result<bool, ClipError> {
+        match self.write_outcome(text, seq)? {
+            Written::Yes => Ok(true),
+            Written::Changed => Ok(false),
+            Written::NeedsClick => Err(ClipError),
+        }
+    }
+
+    fn write_outcome(&self, text: &str, seq: u32) -> Result<Written, ClipError> {
         let text = Zeroizing::new(text.to_owned());
         self.on_main(move |clipboard, shared| {
             if !window_in_front() || shared.changes.load(Ordering::SeqCst) != seq {
-                return Ok(false);
+                return Ok(Written::Changed);
             }
-            set_now(clipboard, shared, text)?;
-            Ok(true)
+            Ok(if set_now(clipboard, shared, text)? {
+                Written::Yes
+            } else {
+                Written::NeedsClick
+            })
         })
     }
 
@@ -255,10 +270,10 @@ impl SystemClipboard for FocusedClipboard {
     fn write_text(&self, text: &str) -> Result<(), ClipError> {
         let text = Zeroizing::new(text.to_owned());
         self.on_main(move |clipboard, shared| {
-            if !window_in_front() {
+            if !window_in_front() || !set_now(clipboard, shared, text)? {
                 return Err(ClipError);
             }
-            set_now(clipboard, shared, text)
+            Ok(())
         })
     }
 

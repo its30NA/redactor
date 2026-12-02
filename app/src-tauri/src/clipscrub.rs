@@ -175,8 +175,30 @@ pub trait Clipboard {
     /// in the same open session, so no other copy can land in between. `Ok(false)`: the
     /// clipboard changed, nothing was written.
     fn write_if_unchanged(&self, text: &str, seq: u32) -> Result<bool, ClipError>;
+    /// [`Clipboard::write_if_unchanged`], telling apart a write the desktop refuses until the
+    /// user's next click in the app's window (an error there). Only a clipboard that needs the
+    /// window in front knows that refusal.
+    fn write_outcome(&self, text: &str, seq: u32) -> Result<Written, ClipError> {
+        Ok(if self.write_if_unchanged(text, seq)? {
+            Written::Yes
+        } else {
+            Written::Changed
+        })
+    }
     /// Removes history items whose text equals `raw`. True when one was removed.
     fn delete_from_history(&self, raw: &str) -> bool;
+}
+
+/// What [`Clipboard::write_outcome`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    Yes,
+    /// The clipboard changed since the number given: nothing was written.
+    Changed,
+    /// Nothing was written: a copy came in after the user's last click or key press in the
+    /// app's window, and the desktop takes ours only with a newer one (Wayland without
+    /// data-control: the window is in front, but its last input is older than that copy).
+    NeedsClick,
 }
 
 /// A clipboard operation failed (busy, out of memory). Never carries text.
@@ -214,6 +236,9 @@ pub enum ClipStatus {
     Empty,
     Protected,
     TooLarge,
+    /// Not written: the desktop wants a click in the window first ([`Written::NeedsClick`]).
+    /// The window's "Scrub now" is that click.
+    NeedsClick,
     Error,
 }
 
@@ -278,6 +303,11 @@ impl ClipboardScrub {
             ClipStatus::TooLarge => (
                 "Left alone",
                 "The clipboard text is larger than 20 MiB.".to_string(),
+            ),
+            ClipStatus::NeedsClick => (
+                "Click to finish the scrub",
+                "The desktop needs a click in Redactor's window first: press Scrub now."
+                    .to_string(),
             ),
             ClipStatus::Error => (
                 "Clipboard not scrubbed",
@@ -372,9 +402,10 @@ fn scrub_with(
         });
     }
     // Someone copied something else while we scanned: leave their copy alone.
-    match cb.write_if_unchanged(&resp.output, seq) {
-        Ok(true) => {}
-        Ok(false) | Err(_) => return ClipboardScrub::status(ClipStatus::Error),
+    match cb.write_outcome(&resp.output, seq) {
+        Ok(Written::Yes) => {}
+        Ok(Written::NeedsClick) => return ClipboardScrub::status(ClipStatus::NeedsClick),
+        Ok(Written::Changed) | Err(_) => return ClipboardScrub::status(ClipStatus::Error),
     }
     let history_cleaned = cb.delete_from_history(&req.text);
     ClipboardScrub {
@@ -626,6 +657,49 @@ mod tests {
         assert_eq!(run(&cb).status, ClipStatus::Error);
         assert_eq!(cb.writes.get(), 0);
         assert_eq!(cb.text().unwrap(), text);
+    }
+
+    /// A clipboard where the desktop refuses our write until the user's next click in the
+    /// window (Wayland without data-control, after a copy that came in with no input since).
+    struct ClickFirst(FakeClipboard);
+
+    impl Clipboard for ClickFirst {
+        fn sequence(&self) -> u32 {
+            self.0.sequence()
+        }
+        fn read(&self) -> Result<ClipText, ClipError> {
+            self.0.read()
+        }
+        fn write_if_unchanged(&self, _: &str, _: u32) -> Result<bool, ClipError> {
+            Err(ClipError)
+        }
+        fn write_outcome(&self, _: &str, _: u32) -> Result<Written, ClipError> {
+            Ok(Written::NeedsClick)
+        }
+        fn delete_from_history(&self, raw: &str) -> bool {
+            self.0.delete_from_history(raw)
+        }
+    }
+
+    #[test]
+    fn a_write_refused_until_a_click_asks_for_one_and_leaves_the_clipboard() {
+        let (text, _) = secret_text();
+        let cb = ClickFirst(FakeClipboard::new(Fake::Text(text.clone())));
+        let r = run_on(&cb);
+        assert_eq!(r.status, ClipStatus::NeedsClick);
+        assert_eq!((r.removed, r.history_cleaned), (0, false));
+        assert_eq!(cb.0.writes.get(), 0);
+        assert_eq!(cb.0.text().unwrap(), text);
+        assert_eq!(*cb.0.history.borrow(), vec![text]);
+    }
+
+    #[test]
+    fn the_default_write_outcome_is_write_if_unchanged() {
+        let cb = FakeClipboard::new(Fake::Text("a".into()));
+        let seq = cb.sequence();
+        assert_eq!(cb.write_outcome("b", seq + 1), Ok(Written::Changed));
+        assert_eq!(cb.write_outcome("b", seq), Ok(Written::Yes));
+        assert_eq!(cb.text().unwrap(), "b");
     }
 
     #[test]
