@@ -67,6 +67,18 @@ pub trait WebviewHardening: Send + Sync {
 
     /// Settings the Tauri builder does not expose, applied to the built window.
     fn harden(&self, window: &tauri::WebviewWindow);
+
+    /// The desktop's light or dark preference as the page will see it, read from the built
+    /// window on the main thread. The window's theme, where the web view follows it.
+    fn desktop_theme(
+        &self,
+        window: &tauri::WebviewWindow,
+    ) -> Option<crate::first_frame::DesktopTheme> {
+        window
+            .theme()
+            .ok()
+            .and_then(crate::first_frame::DesktopTheme::from_tauri)
+    }
 }
 
 /// The OS or another app refused the hotkey.

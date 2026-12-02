@@ -2,10 +2,11 @@
 //!
 //! Without it the window flashes white at start-up, before the page's own background (the
 //! `--bg` token in `app/ui/src/styles/tokens.css`) is drawn. `Dark` and `Light` start in their
-//! own colour. `System` follows the desktop's light or dark preference as the window reports it
-//! once built (Windows' app mode, macOS' appearance, GTK's dark-theme setting), the same
-//! preference the page's `prefers-color-scheme` follows; where the desktop does not say, it starts
-//! dark.
+//! own colour. `System` follows the desktop's light or dark preference once the window is built,
+//! read from the same place the page's `prefers-color-scheme` reads it: the window's theme on
+//! Windows and macOS, GTK's settings on Linux (the platform's `desktop_theme`; the window's theme
+//! there comes from the portal only and says Light when there is none, F16b).
+//! Where the desktop does not say, it starts dark.
 
 use crate::settings::Theme;
 

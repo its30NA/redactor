@@ -252,13 +252,10 @@ fn create_main_window(app: &AppHandle, settings: &Settings) -> tauri::Result<Web
         None => builder,
     };
     let window = st.platform.webview.prepare(builder).build()?;
-    // `System`: the desktop's light or dark preference, read from the new window before the
-    // event loop draws it, so a light desktop does not see a dark first frame.
+    // `System`: the desktop's light or dark preference as the page sees it, read from the new
+    // window before the event loop draws it, so a light desktop does not see a dark first frame.
     if settings.theme == crate::settings::Theme::System {
-        let desktop = window
-            .theme()
-            .ok()
-            .and_then(crate::first_frame::DesktopTheme::from_tauri);
+        let desktop = st.platform.webview.desktop_theme(&window);
         let rgb = crate::first_frame::first_frame_rgb(settings.theme, desktop);
         if rgb != (r, g, b) {
             let (r, g, b) = rgb;
