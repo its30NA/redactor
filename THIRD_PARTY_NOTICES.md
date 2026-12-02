@@ -266,7 +266,7 @@ Applies to:
 - `itoa` 1.0.18 (MIT OR Apache-2.0) - https://github.com/dtolnay/itoa
 - `linux-raw-sys` 0.12.1 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) - https://github.com/sunfishcode/linux-raw-sys
 - `once_cell` 1.21.4 (MIT OR Apache-2.0) - https://github.com/matklad/once_cell
-- `pin-project-lite` 0.2.17 (Apache-2.0 OR MIT) - https://github.com/taiki-e/pin-project-lite
+- `pin-project-lite` 0.2.19 (Apache-2.0 OR MIT) - https://github.com/taiki-e/pin-project-lite
 - `proc-macro2` 1.0.107 (MIT OR Apache-2.0) - https://github.com/dtolnay/proc-macro2
 - `quote` 1.0.47 (MIT OR Apache-2.0) - https://github.com/dtolnay/quote
 - `ref-cast` 1.0.27 (MIT OR Apache-2.0) - https://github.com/dtolnay/ref-cast
@@ -5642,7 +5642,7 @@ Applies to:
 - `miniz_oxide` 0.8.9 (MIT OR Zlib OR Apache-2.0) - https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 - `miniz_oxide` 0.9.1 (MIT OR Zlib OR Apache-2.0) - https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
 - `num-conv` 0.2.2 (MIT OR Apache-2.0) - https://github.com/jhpratt/num-conv
-- `pin-project-lite` 0.2.17 (Apache-2.0 OR MIT) - https://github.com/taiki-e/pin-project-lite
+- `pin-project-lite` 0.2.19 (Apache-2.0 OR MIT) - https://github.com/taiki-e/pin-project-lite
 - `raw-window-handle` 0.6.2 (MIT OR Apache-2.0 OR Zlib) - https://github.com/rust-windowing/raw-window-handle
 - `tauri` 2.12.5 (Apache-2.0 OR MIT) - https://github.com/tauri-apps/tauri
 - `tauri-codegen` 2.7.4 (Apache-2.0 OR MIT) - https://github.com/tauri-apps/tauri
