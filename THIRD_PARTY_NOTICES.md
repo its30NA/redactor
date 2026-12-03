@@ -12412,7 +12412,7 @@ Applies to:
 
 Applies to:
 
-- `@typescript-eslint/types` 8.72.1 (MIT) - https://github.com/typescript-eslint/typescript-eslint
+- `@typescript-eslint/types` 8.74.0 (MIT) - https://github.com/typescript-eslint/typescript-eslint
 
 ~~~text
 MIT License
