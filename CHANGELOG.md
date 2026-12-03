@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   system before the page draws anything, instead of after the page asks.
 - The command palette puts the best match first: typing `scrub` and pressing Return now scrubs the
   clipboard ("Scrub the clipboard now") instead of running "Paste and scrub", which only contains the word.
+- macOS: the red, yellow and green window buttons sit in the middle of Redactor's title bar, not near
+  its top edge.
 
 ## [2.2.0] - 2026-12-03
 

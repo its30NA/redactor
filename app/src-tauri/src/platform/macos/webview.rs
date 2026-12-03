@@ -12,12 +12,18 @@ use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{msg_send, sel, MainThreadMarker};
 use objc2_web_kit::{WKPreferences, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
-use tauri::{AppHandle, TitleBarStyle, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, LogicalPosition, TitleBarStyle, WebviewWindow, WebviewWindowBuilder, Wry};
 
 use crate::platform::WebviewHardening;
 
 /// `NSWritingToolsBehaviorNone`: Writing Tools neither read nor rewrite the page's text.
 const WRITING_TOOLS_NONE: isize = -1;
+
+/// Where the close button's top left goes, in points from the window's top left: the buttons'
+/// middle on the middle of the page's 44-pt title bar, within the 78 pt it leaves free for
+/// them. AppKit's own place, 7 to 8 pt down, suits its 28-pt bar, not ours (A2 of the Mac hand
+/// test: 6 to 8 pt too high).
+const TRAFFIC_LIGHTS: (f64, f64) = (10.0, 15.0);
 
 /// The configuration the app's web view is built from: no web data on disk, no Writing
 /// Tools, no inline predictions, and the preferences of `harden_preferences`.
@@ -79,7 +85,8 @@ impl WebviewHardening for WkHardening {
         let builder = builder
             .decorations(true)
             .title_bar_style(TitleBarStyle::Overlay)
-            .hidden_title(true);
+            .hidden_title(true)
+            .traffic_light_position(LogicalPosition::new(TRAFFIC_LIGHTS.0, TRAFFIC_LIGHTS.1));
         match MainThreadMarker::new() {
             Some(mtm) => builder.with_webview_configuration(configuration(mtm)),
             None => builder,
@@ -93,5 +100,36 @@ impl WebviewHardening for WkHardening {
             let view: &WKWebView = unsafe { &*webview.inner().cast() };
             harden_view(view);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page's title bar (`--titlebar-h` in app/ui/src/styles/tokens.css) and the free space it
+    /// leaves on its left for the traffic lights (TitleBar.svelte), in points.
+    const TITLE_BAR_HEIGHT: f64 = 44.0;
+    const TITLE_BAR_FREE_LEFT: f64 = 78.0;
+
+    /// The buttons as macOS draws them, measured by the Mac hand test: (size, distance from one
+    /// button's left to the next's), macOS 15 and macOS 26.
+    const BUTTONS: [(f64, f64); 2] = [(14.0, 20.0), (16.0, 23.0)];
+
+    #[test]
+    fn the_traffic_lights_sit_in_the_middle_of_the_title_bar() {
+        let (x, y) = TRAFFIC_LIGHTS;
+        for (size, step) in BUTTONS {
+            let middle = y + size / 2.0;
+            assert!(
+                (middle - TITLE_BAR_HEIGHT / 2.0).abs() <= 1.0,
+                "middle {middle} for {size}-pt buttons"
+            );
+            let right = x + 2.0 * step + size;
+            assert!(
+                right <= TITLE_BAR_FREE_LEFT - 4.0,
+                "the buttons end at {right}, the logo starts at 78"
+            );
+        }
     }
 }
