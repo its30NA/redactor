@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
   clipboard ("Scrub the clipboard now") instead of running "Paste and scrub", which only contains the word.
 - macOS: the red, yellow and green window buttons sit in the middle of Redactor's title bar, not near
   its top edge.
+- The keyboard reaches a notice while Settings or another panel is open: Tab and Shift+Tab go round the
+  panel and the notices' buttons (Shift+Tab from the panel's top reaches the newest notice at once), so
+  "Scrub now" on a failed scrub is never out of reach. A notice with the pointer or the focus on it no
+  longer leaves on its own until both move away.
 
 ## [2.2.0] - 2026-12-03
 
