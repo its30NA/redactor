@@ -100,6 +100,20 @@ test.describe('shortcuts', () => {
     await expect(palette).toBeHidden();
   });
 
+  // N1 (Mac hand test): 'scrub' matches 'Paste and scrub' too; the name that starts with it runs.
+  test('scrub_and_enter_scrubs_the_clipboard', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.keyboard.press('Control+k');
+    const palette = page.getByTestId('palette');
+    await expect(palette).toBeVisible();
+    await page.keyboard.type('scrub');
+    await expect(palette.getByRole('option')).toHaveText(['Scrub the clipboard now', /Paste and scrub/]);
+    await page.keyboard.press('Enter');
+    await expect(palette).toBeHidden();
+    await expect.poll(async () => (await called(page, 'scrub_clipboard')).length).toBe(1);
+    expect(await page.getByTestId('input-count').textContent()).toBe('0 chars');
+  });
+
   test('the_palette_scrubs_the_clipboard_while_a_sheet_is_open', async ({ page, problems: _ }) => {
     await openApp(page);
     await page.getByTestId('settings-open').click();
