@@ -37,6 +37,10 @@ the findings list, the audit log or the JSON output (`crates/redactor-core/tests
   characters, variation selectors, fillers and the like), the interlinear annotation controls,
   bidirectional controls and tag characters are removed and Unicode is normalized before detection, so
   splitting a token with them does not hide it, and the output is stripped of them by default. They are also reported as a warning.
+  Inside a word that mixes Latin letters with Cyrillic or Greek ones, a letter drawn like a Latin one
+  (a Cyrillic `а` in `pаssword`) is read as that Latin letter for detection, so a key or a value
+  disguised that way is still found; words wholly in Cyrillic or Greek are read as written. The output
+  keeps the original letters outside what is redacted.
   The app's clipboard scrub (the hotkey, the tray, **Scrub now** and `--scrub-clipboard`) strips them too,
   as `scrub clipboard` does: a copy that has them but no secret is written back without them and the app
   says "Hidden characters removed". With **Strip invisible characters** off they stay. A scan that could

@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A secret key spelled with look-alike letters from another script is still a key: in
+  `pаssword: …` with a Cyrillic `а`, the value is found. Inside a word that mixes Latin with
+  Cyrillic or Greek letters, such letters are read as their Latin ones for detection; Russian or
+  Greek text is read as written.
+
 - macOS and Linux: on a slow first start the window no longer shows Windows keycaps (`Ctrl`) and
   Windows minimise, maximise and close buttons for its first seconds. The app now tells the page its
   system before the page draws anything, instead of after the page asks.
