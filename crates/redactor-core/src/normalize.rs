@@ -69,6 +69,8 @@ impl<'a> Shadow<'a> {
         let mut prev: Option<char> = None;
         // While `in_run`, shadow and original advance in step (the last segment is linear).
         let mut in_run = false;
+        let mixed = mixed_words(original);
+        let mut word = 0;
         let mut i = 0;
         while i < bytes.len() {
             // ASCII runs are copied whole.
@@ -101,7 +103,20 @@ impl<'a> Shadow<'a> {
                 i += len;
                 continue;
             }
-            if is_nfkc_stable(c) {
+            while mixed.get(word).is_some_and(|w| w.end <= i) {
+                word += 1;
+            }
+            let disguised = mixed.get(word).is_some_and(|w| w.start <= i);
+            if let Some(latin) = disguised.then(|| latin_lookalike(c)).flatten() {
+                // A look-alike from another script inside a Latin word reads as its Latin letter.
+                segs.push(Seg {
+                    shadow: text.len(),
+                    original: i,
+                    linear: false,
+                });
+                text.push(latin);
+                in_run = false;
+            } else if is_nfkc_stable(c) {
                 if !in_run {
                     segs.push(Seg {
                         shadow: text.len(),
@@ -303,19 +318,126 @@ pub(crate) fn normalize_value(value: &str) -> Cow<'_, str> {
     }
     let mut out = String::with_capacity(value.len());
     let mut prev = None;
-    let mut iter = value.chars().peekable();
-    while let Some(c) = iter.next() {
-        if hidden_at(prev, c, iter.peek().copied()).is_some() {
+    let mixed = mixed_words(value);
+    let mut iter = value.char_indices().peekable();
+    while let Some((i, c)) = iter.next() {
+        if hidden_at(prev, c, iter.peek().map(|&(_, n)| n)).is_some() {
             continue;
         }
+        let disguised = mixed.iter().any(|w| w.contains(&i));
         if c.is_ascii() {
             out.push(c);
+        } else if let Some(latin) = disguised.then(|| latin_lookalike(c)).flatten() {
+            out.push(latin);
         } else {
             push_nfkc(c, &mut out);
         }
         prev = Some(c);
     }
     Cow::Owned(out)
+}
+
+/// Byte ranges of the words of `text` that mix ASCII letters with Cyrillic or Greek ones, in
+/// order: a word spelled with look-alikes from another script to slip past a plain match
+/// (`pаssword` with a Cyrillic `а`). Words wholly in Cyrillic or Greek are text, not disguises.
+/// A word is a run of letters and digits; hidden characters and combining marks inside it
+/// belong to it.
+fn mixed_words(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    if !text.chars().any(is_cyrillic_or_greek) {
+        return words;
+    }
+    let mut start = None;
+    let (mut latin, mut other) = (false, false);
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        let in_word = i < text.len()
+            && (c.is_alphanumeric()
+                || hidden_class(c).is_some()
+                || ('\u{0300}'..='\u{036F}').contains(&c));
+        if in_word {
+            start.get_or_insert(i);
+            latin |= c.is_ascii_alphabetic();
+            other |= is_cyrillic_or_greek(c);
+        } else if let Some(s) = start.take() {
+            if latin && other {
+                words.push(s..i);
+            }
+            (latin, other) = (false, false);
+        }
+    }
+    words
+}
+
+fn is_cyrillic_or_greek(c: char) -> bool {
+    matches!(c, '\u{0370}'..='\u{03FF}' | '\u{0400}'..='\u{052F}' | '\u{1F00}'..='\u{1FFF}')
+}
+
+/// The Latin letter a Cyrillic or Greek letter is drawn like (Unicode's confusables for the
+/// letters that pass for Latin ones in common fonts), if any.
+fn latin_lookalike(c: char) -> Option<char> {
+    Some(match c {
+        // Cyrillic.
+        '\u{0430}' => 'a',
+        '\u{0435}' => 'e',
+        '\u{043E}' => 'o',
+        '\u{0440}' => 'p',
+        '\u{0441}' => 'c',
+        '\u{0443}' => 'y',
+        '\u{0445}' => 'x',
+        '\u{0455}' => 's',
+        '\u{0456}' => 'i',
+        '\u{0458}' => 'j',
+        '\u{04BB}' => 'h',
+        '\u{0501}' => 'd',
+        '\u{051B}' => 'q',
+        '\u{051D}' => 'w',
+        '\u{04CF}' => 'l',
+        '\u{0410}' => 'A',
+        '\u{0412}' => 'B',
+        '\u{0415}' => 'E',
+        '\u{041A}' => 'K',
+        '\u{041C}' => 'M',
+        '\u{041D}' => 'H',
+        '\u{041E}' => 'O',
+        '\u{0420}' => 'P',
+        '\u{0421}' => 'C',
+        '\u{0422}' => 'T',
+        '\u{0423}' => 'Y',
+        '\u{0425}' => 'X',
+        '\u{0405}' => 'S',
+        '\u{0406}' => 'I',
+        '\u{0408}' => 'J',
+        '\u{04C0}' => 'I',
+        '\u{051A}' => 'Q',
+        '\u{051C}' => 'W',
+        // Greek.
+        '\u{03B1}' => 'a',
+        '\u{03B9}' => 'i',
+        '\u{03BA}' => 'k',
+        '\u{03BD}' => 'v',
+        '\u{03BF}' => 'o',
+        '\u{03C1}' => 'p',
+        '\u{03C5}' => 'u',
+        '\u{03C7}' => 'x',
+        '\u{0391}' => 'A',
+        '\u{0392}' => 'B',
+        '\u{0395}' => 'E',
+        '\u{0396}' => 'Z',
+        '\u{0397}' => 'H',
+        '\u{0399}' => 'I',
+        '\u{039A}' => 'K',
+        '\u{039C}' => 'M',
+        '\u{039D}' => 'N',
+        '\u{039F}' => 'O',
+        '\u{03A1}' => 'P',
+        '\u{03A4}' => 'T',
+        '\u{03A5}' => 'Y',
+        '\u{03A7}' => 'X',
+        _ => return None,
+    })
 }
 
 /// Strips hidden characters from `original[range]` into `out`, keeping a ZWJ between emoji.
@@ -365,6 +487,34 @@ pub(crate) fn kept_runs(original: &str, range: Range<usize>, mut f: impl FnMut(R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_mixing_latin_and_cyrillic_reads_as_latin() {
+        // `pаssword` with a Cyrillic `а` (U+0430): a key disguised from a plain match (E1).
+        let original = "p\u{430}ssword: x";
+        let s = Shadow::new(original);
+        assert_eq!(s.text, "password: x");
+        // The disguised letter maps back to its two original bytes.
+        assert_eq!(s.to_original(1..2), 1..3);
+        assert_eq!(s.to_original(0..8), 0..9);
+        // Greek and uppercase Cyrillic look-alikes, inside Latin words.
+        assert_eq!(Shadow::new("\u{420}ASSWORD").text, "PASSWORD");
+        assert_eq!(Shadow::new("t\u{3BF}ken").text, "token");
+    }
+
+    #[test]
+    fn cyrillic_and_greek_words_stay_as_written() {
+        for text in [
+            "\u{43f}\u{430}\u{440}\u{43e}\u{43b}\u{44c} ok",
+            "\u{3ba}\u{3b1}\u{3bb}\u{3b7}\u{3bc}\u{3ad}\u{3c1}\u{3b1} ok",
+        ] {
+            let s = Shadow::new(text);
+            assert_eq!(s.text, text);
+        }
+        // Next to a Latin word, but not inside it: still as written.
+        let text = "id \u{43f}\u{430}\u{440}\u{43e}\u{43b}\u{44c}";
+        assert_eq!(Shadow::new(text).text, text);
+    }
 
     #[test]
     fn ascii_is_borrowed_identity() {
@@ -497,6 +647,14 @@ mod tests {
     #[test]
     fn normalized_value_matches_shadow() {
         assert_eq!(normalize_value("ab\u{200B}cd"), "abcd");
+        assert_eq!(
+            normalize_value("Cob\u{430}lt-1"),
+            Shadow::new("Cob\u{430}lt-1").text
+        );
+        assert_eq!(
+            normalize_value("\u{43f}\u{430}\u{440}"),
+            "\u{43f}\u{430}\u{440}"
+        );
         assert_eq!(normalize_value("ｐｗ"), "pw");
         assert_eq!(normalize_value("plain"), "plain");
     }
