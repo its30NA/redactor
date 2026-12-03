@@ -159,6 +159,72 @@ test.describe('shortcuts', () => {
     await expect(sheet).toBeVisible();
   });
 
+  // N2 (Mac hand test): a notice sits above an open sheet (F18), so Tab reaches its buttons there
+  // too, and from them back into the sheet; a notice that waits for 'Scrub now' is not out of reach.
+  test('tab_goes_round_the_sheet_and_the_notice_over_it', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.getByTestId('settings-open').click();
+    const sheet = page.getByRole('dialog', { name: 'Settings' });
+    await expect(sheet).toBeVisible();
+    await page.evaluate(() =>
+      window.__REDACTOR_MOCK__?.emit('clipboard-scrubbed', { status: 'error', removed: 0, byLabel: [], historyCleaned: false, press: 1 }),
+    );
+    const failed = page.locator('.toast', { hasText: 'Clipboard not scrubbed' });
+    const scrubNow = failed.getByRole('button', { name: 'Scrub now' });
+    const dismiss = failed.getByRole('button', { name: 'Dismiss' });
+    const inSheet = () => sheet.evaluate((el) => el.contains(document.activeElement));
+    // Backwards from the top of the sheet: the notice's buttons, then the sheet's last control.
+    await page.keyboard.press('Shift+Tab');
+    await expect(dismiss).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(scrubNow).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    expect(await inSheet()).toBe(true);
+    // Forwards from the sheet's last control: the notice, then round to the sheet's first.
+    await page.keyboard.press('Tab');
+    await expect(scrubNow).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dismiss).toBeFocused();
+    await page.keyboard.press('Tab');
+    expect(await inSheet()).toBe(true);
+    await expect(sheet).toBeVisible();
+  });
+
+  test('a_focused_notice_does_not_leave_until_the_focus_does', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.getByTestId('settings-open').click();
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
+    await page.evaluate(() =>
+      window.__REDACTOR_MOCK__?.emit('clipboard-scrubbed', { status: 'cleaned', removed: 2, byLabel: [], historyCleaned: true, press: 1 }),
+    );
+    const done = page.locator('.toast', { hasText: 'Clipboard scrubbed' });
+    await page.keyboard.press('Shift+Tab');
+    await expect(done.getByRole('button', { name: 'Dismiss' })).toBeFocused();
+    // Longer than a notice's 3.6 s on screen.
+    await page.waitForTimeout(4200);
+    await expect(done).toHaveCount(1);
+    // Let go, it gets the time it had left (about 3.5 s here), then leaves.
+    await page.keyboard.press('Tab');
+    await expect(done).toHaveCount(1);
+    await expect(done).toHaveCount(0, { timeout: 6000 });
+  });
+
+  test('tab_reaches_a_notice_from_a_dialog_too', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.keyboard.press('Control+k');
+    const palette = page.getByTestId('palette');
+    await expect(palette).toBeVisible();
+    await page.evaluate(() =>
+      window.__REDACTOR_MOCK__?.emit('clipboard-scrubbed', { status: 'error', removed: 0, byLabel: [], historyCleaned: false, press: 1 }),
+    );
+    const failed = page.locator('.toast', { hasText: 'Clipboard not scrubbed' });
+    await page.keyboard.press('Shift+Tab');
+    await expect(failed.getByRole('button', { name: 'Dismiss' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    expect(await palette.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await expect(palette).toBeVisible();
+  });
+
   test('esc_closes_sheets', async ({ page, problems: _ }) => {
     await openApp(page);
     await page.getByTestId('remembered-open').click();

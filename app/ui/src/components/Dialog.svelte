@@ -9,6 +9,7 @@
   import { quintOut } from 'svelte/easing';
   import { appearance } from '../lib/appearance.svelte';
   import { openerNow } from '../lib/opener';
+  import { cycleTab, trapFocus } from '../lib/focus-cycle';
 
   let {
     open = $bindable(false),
@@ -31,17 +32,16 @@
 
   let panel: HTMLElement | undefined = $state();
 
-  const FOCUSABLE =
-    'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
-
   $effect(() => {
-    if (!open) return;
+    if (!open || !panel) return;
     const opener = openerNow();
+    const release = trapFocus(panel);
     queueMicrotask(() => {
       const first = panel?.querySelector<HTMLElement>('[data-autofocus]') ?? panel;
       first?.focus();
     });
     return () => {
+      release();
       if (opener?.isConnected) opener.focus();
     };
   });
@@ -58,21 +58,8 @@
       close();
       return;
     }
-    if (e.key === 'Tab' && panel) {
-      const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
-      );
-      const first = items[0];
-      const last = items.at(-1);
-      if (!first || !last) return;
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
+    // Round the dialog and the notices over it (focus-cycle.ts).
+    if (panel) cycleTab(e, panel);
   }
 </script>
 

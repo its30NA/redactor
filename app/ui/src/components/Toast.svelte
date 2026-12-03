@@ -13,6 +13,7 @@
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import X from '@lucide/svelte/icons/x';
   import { appearance } from '../lib/appearance.svelte';
+  import { cycleTab, topPanel } from '../lib/focus-cycle';
   import { toasts, type ToastTone } from '../lib/toast.svelte';
 
   const ICONS = { success: CircleCheck, info: Info, warning: TriangleAlert, error: CircleX } satisfies Record<
@@ -29,6 +30,40 @@
     if (from instanceof HTMLElement && !region?.contains(from)) returnTo = from;
   }
 
+  /** The toast a pointer or focus event happened in (its `data-toast` id). */
+  const toastOf = (e: Event): number | null => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-toast]');
+    return el ? Number(el.dataset.toast) : null;
+  };
+  const leftToast = (e: FocusEvent | PointerEvent) => {
+    const to = e.relatedTarget as Node | null;
+    const el = (e.target as HTMLElement | null)?.closest('[data-toast]');
+    return !el || !to || !el.contains(to);
+  };
+
+  // A toast under the pointer or with the focus in it stays until both leave (N2).
+  function onpointerover(e: PointerEvent) {
+    const id = toastOf(e);
+    if (id !== null) toasts.hold(id, 'pointer');
+  }
+  function onpointerout(e: PointerEvent) {
+    const id = toastOf(e);
+    if (id !== null && leftToast(e)) toasts.release(id, 'pointer');
+  }
+  function onfocusin(e: FocusEvent) {
+    const id = toastOf(e);
+    if (id !== null) toasts.hold(id, 'focus');
+  }
+  function onfocusout(e: FocusEvent) {
+    const id = toastOf(e);
+    if (id !== null && leftToast(e)) toasts.release(id, 'focus');
+  }
+  /** Tab on a toast while a sheet or dialog is open: round that sheet and the toasts (focus-cycle.ts). */
+  function onregionkeydown(e: KeyboardEvent) {
+    const panel = topPanel();
+    if (panel) cycleTab(e, panel);
+  }
+
   function onkeydown(e: KeyboardEvent, id: number) {
     if (e.key !== 'Escape' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault();
@@ -41,11 +76,26 @@
   }
 </script>
 
-<div class="region" role="status" aria-live="polite" aria-relevant="additions" bind:this={region}>
+<!-- The keys and the focus belong to the toasts' buttons; the region only follows them. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class="region"
+  role="status"
+  aria-live="polite"
+  aria-relevant="additions"
+  data-notices
+  bind:this={region}
+  onkeydown={onregionkeydown}
+  {onpointerover}
+  {onpointerout}
+  {onfocusin}
+  {onfocusout}
+>
   {#each toasts.items as t (t.id)}
     {@const Icon = ICONS[t.tone]}
     <div
       class="toast {t.tone}"
+      data-toast={t.id}
       animate:flip={{ duration: appearance.ms(260), easing: quintOut }}
       transition:fly={{ y: 10, duration: appearance.ms(300), easing: quintOut }}
     >
@@ -168,5 +218,10 @@
     opacity: 0.55;
     transform-origin: left center;
     animation: shrink-x linear forwards;
+  }
+  /* A toast under the pointer or with the focus in it is held (toasts.hold): so is its time line. */
+  .toast:hover .life,
+  .toast:focus-within .life {
+    animation-play-state: paused;
   }
 </style>
