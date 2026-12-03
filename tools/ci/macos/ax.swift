@@ -15,6 +15,10 @@
 //   ax menu <pid> <title>      open that menu of the menu bar, print its item titles (`-` for a
 //                              separator), close it again
 //   ax dock <title>            press the Dock's item with that title (a click on the Dock icon)
+//   ax extras <pid>            the app's own icons on the right of the menu bar (status items),
+//                              one line each: `<x>,<y>\t<w>x<h>` in screen points; exit 1 if none.
+//                              Asked of the app (AXExtrasMenuBar), so it also works on macOS 26,
+//                              where the window that draws the icon belongs to Control Center.
 //
 // Without the Accessibility permission (System Settings > Privacy & Security) every reading
 // command finds nothing: the caller checks `ax trusted` first.
@@ -233,6 +237,11 @@ case "dock" where args.count == 2:
     guard let item = target else { die("no Dock item \(args[1])", 1) }
     guard press(item) else { die("AXPress on the Dock item failed", 1) }
     print("pressed")
+case "extras" where args.count == 2:
+    guard let bar = element(app(args[1]), "AXExtrasMenuBar") else { die("no menu bar extras", 1) }
+    let items = elements(bar, "AXChildren").compactMap(geometry)
+    guard !items.isEmpty else { die("no items in the menu bar extras", 1) }
+    for r in items { print("\(Int(r.minX)),\(Int(r.minY))\t\(Int(r.width))x\(Int(r.height))") }
 default:
-    die("usage: ax trusted | ax text|focused|buttons|close <pid> | ax press|state|menu <pid> <label> | ax dock <title>")
+    die("usage: ax trusted | ax text|focused|buttons|close|extras <pid> | ax press|state|menu <pid> <label> | ax dock <title>")
 }

@@ -107,6 +107,7 @@ bundle_id=unknown
 version=unknown
 
 log() { echo "mac-sim: $*"; }
+yn() { if [ -n "$1" ]; then echo yes; else echo no; fi; }
 
 # set_dark true|false: the system's dark mode, as System Settings > Appearance sets it (through
 # System Events), else as a default that apps read when they start.
@@ -311,11 +312,21 @@ instances() { pgrep -f -- "$exe" | grep -c . || true; }
 front() { [ -n "$app_pid" ] && "$bin/windows" activate "$app_pid" >>"$work/windows.log" 2>&1; }
 is_front() { [ -n "$app_pid" ] && [ "$("$bin/windows" frontmost 2>/dev/null)" = "$app_pid" ]; }
 win_id() { [ -n "$app_pid" ] && "$bin/windows" id "$app_pid" "${1:-0}" 2>>"$work/windows.log"; }
-# The app's windows in the menu bar strip (its icon there): `<layer> <size> <x,y>`.
+# Redactor's icon in the menu bar, one line per icon: `<how> <x,y> <w>x<h>`. Asked of the app
+# through accessibility when allowed (how = ax): macOS 26 hands the window that draws the icon to
+# Control Center, so the window list no longer shows it as Redactor's. Else its own windows in the
+# top 50 pt above the ordinary layer (how = layer<n>), as macOS 15 and earlier list them.
 menu_bar_items() {
   [ -n "$app_pid" ] || return 0
-  "$bin/windows" list 2>>"$work/windows.log" |
-    awk -F'\t' -v pid="$app_pid" '$5 == pid && $2 != 0 && $4 == "true" { split($6, p, ","); if (p[2] < 50) print $2, $3, $6 }'
+  local found=""
+  if [ "$ax_ok" -eq 1 ]; then
+    found=$(ax extras "$app_pid" | awk -F'\t' '{ split($1, p, ","); split($2, s, "x"); if (p[2] < 50 && s[1] > 0) print "ax", $1, $2 }' || true)
+  fi
+  if [ -z "$found" ]; then
+    found=$("$bin/windows" list 2>>"$work/windows.log" |
+      awk -F'\t' -v pid="$app_pid" '$5 == pid && $2 != 0 && $4 == "true" { split($6, p, ","); if (p[2] < 50) print "layer" $2, $6, $3 }' || true)
+  fi
+  [ -z "$found" ] || printf '%s\n' "$found"
 }
 # Its other windows above the ordinary ones (a context menu is one), for a before/after compare.
 popups() {
@@ -366,6 +377,21 @@ shot() {
   fi
   screencapture -x -o -l"$id" "$out/shots/$1.png" 2>>"$work/screencapture.log" ||
     log "no shot $1 (see logs/screencapture.log)"
+}
+
+# menu_bar_shot <name>: a picture of Redactor's menu bar icon only (the first of menu_bar_items):
+# its own window when listed, else just the icon's rectangle of the screen.
+menu_bar_shot() {
+  local first="" how="" at="" size=""
+  first=$(menu_bar_items | head -n 1)
+  [ -n "$first" ] || return 0
+  read -r how at size <<<"$first"
+  if [ "$how" = ax ]; then
+    screencapture -x -R"$at,${size/x/,}" "$out/shots/$1.png" 2>>"$work/screencapture.log" ||
+      log "no shot $1 (see logs/screencapture.log)"
+  else
+    shot "$1" "${how#layer}"
+  fi
 }
 
 # launch [args...]: open the installed app as a double-click does (with arguments through
@@ -612,7 +638,7 @@ log "dark mode: $([ "$dark_on" -eq 1 ] && echo on || echo off) ($dark_how)"
 # =============================================================================================
 # A. First look: dark mode, the first frames, the title bar buttons, the menu bar icon.
 challenge_a() {
-  local from="" to="" b="" cy="" missing="" centres="" items="" layer=""
+  local from="" to="" b="" cy="" missing="" centres="" items="" how="" at="" size="" extras=""
   if ! launch; then
     row A1 FAIL "open did not start Redactor within 30 s (see logs/open.log)"
     return 1
@@ -657,14 +683,15 @@ challenge_a() {
     fi
   fi
 
-  # A3 the menu bar icon: a window of Redactor in the menu bar strip.
+  # A3 the menu bar icon: Redactor's status item, asked of the app or found in the window list.
   items=$(menu_bar_items)
   if [ -n "$items" ]; then
-    layer=$(printf '%s\n' "$items" | awk 'NR == 1 { print $1 }')
-    shot A3-menu-bar-icon "$layer"
-    row A3 PASS "Redactor has a window in the menu bar (layer, size, x,y: $(printf '%s\n' "$items" | head -n 1)): its icon there; see A3-menu-bar-icon.png"
+    read -r how at size <<<"$(printf '%s\n' "$items" | head -n 1)"
+    menu_bar_shot A3-menu-bar-icon
+    row A3 PASS "Redactor has an icon in the menu bar ($size pt at $at, found $([ "$how" = ax ] && echo 'through accessibility' || echo "as its own window, ${how/layer/layer }")); see A3-menu-bar-icon.png"
   else
-    row A3 FAIL "no window of Redactor in the menu bar strip (top 50 pt, above the ordinary layer)"
+    extras=$([ "$ax_ok" -eq 1 ] && ax extras "$app_pid" | tr '\t\n' ' ;' || true)
+    row A3 FAIL "no icon of Redactor in the menu bar: accessibility extras: ${extras:-none}; no window of its own in the top 50 pt above the ordinary layer"
   fi
 }
 
@@ -1045,9 +1072,9 @@ challenge_n() {
   if [ -n "$scrubbed" ] && { [ "$ax_ok" -ne 1 ] || { [ -n "$offered" ] && [ -n "$said" ]; }; }; then
     keyed N1 1 "Cmd+K with Settings open opened the palette$([ -n "$offered" ] && echo " offering 'Scrub the clipboard now'"); 'scrub', Return: the pasteboard holds the safe text${said:+ and the window says 'Clipboard scrubbed'}"
   elif [ -z "$scrubbed" ] && [ "$ax_ok" -eq 1 ] && ax_has "$pw1"; then
-    keyed N1 0 "'scrub', Return ran 'Paste and scrub' (the first command matching 'scrub'), not 'Scrub the clipboard now': the test lines went into the panes, the pasteboard stayed raw (palette offered 'Scrub the clipboard now': ${offered:+yes}${offered:-no})"
+    keyed N1 0 "'scrub', Return ran 'Paste and scrub' (the first command matching 'scrub'), not 'Scrub the clipboard now': the test lines went into the panes, the pasteboard stayed raw (palette offered 'Scrub the clipboard now': $(yn "$offered"))"
   else
-    keyed N1 0 "after Cmd+K, 'scrub', Return: $(what_is_there); palette offered 'Scrub the clipboard now': ${offered:+yes}${offered:-no}; 'Clipboard scrubbed' in the window: ${said:+yes}${said:-no}"
+    keyed N1 0 "after Cmd+K, 'scrub', Return: $(what_is_there); palette offered 'Scrub the clipboard now': $(yn "$offered"); 'Clipboard scrubbed' in the window: $(yn "$said")"
   fi
   key x cmd shift || true
 
@@ -1140,8 +1167,8 @@ challenge_g() {
     row G1 FAIL "the app quit on $how; it should keep running in the menu bar"
     return 0
   fi
-  shot G1-menu-bar-icon "$(menu_bar_items | awk 'NR == 1 { print $1 }')"
-  row G1 PASS "$how hid the window; Redactor runs on with its menu bar icon: $([ -n "$(menu_bar_items)" ] && echo yes || echo no)"
+  menu_bar_shot G1-menu-bar-icon
+  row G1 PASS "$how hid the window; Redactor runs on with its menu bar icon: $(yn "$(menu_bar_items)")"
 
   # G3 the Dock icon brings the window back.
   if [ "$ax_ok" -eq 1 ] && ax dock Redactor >/dev/null; then
@@ -1316,7 +1343,7 @@ challenge_q() {
   # shellcheck disable=SC2086 # one pid per word
   if [ -n "$started" ]; then kill -9 $started 2>/dev/null || true; fi
   if [ "$held" -eq 1 ]; then
-    row 0.5 PASS "a copy with a browser's quarantine flag did not open within 8 s: open was still waiting for the launch, held by Gatekeeper ($gk_status; a held process: ${started:+yes}${started:-no}); new windows on screen: $new (the alert); macOS blocks it, as the release notes say; Open Anyway is 0.3"
+    row 0.5 PASS "a copy with a browser's quarantine flag did not open within 8 s: open was still waiting for the launch, held by Gatekeeper ($gk_status; a held process: $(yn "$started")); new windows on screen: $new (the alert); macOS blocks it, as the release notes say; Open Anyway is 0.3"
   elif [ -n "$started" ]; then
     row 0.5 SKIPPED "a copy with a browser's quarantine flag started ($gk_status): this machine does not block downloads, so the block a person meets cannot be seen here"
   else
