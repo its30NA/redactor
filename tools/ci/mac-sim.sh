@@ -638,7 +638,7 @@ log "dark mode: $([ "$dark_on" -eq 1 ] && echo on || echo off) ($dark_how)"
 # =============================================================================================
 # A. First look: dark mode, the first frames, the title bar buttons, the menu bar icon.
 challenge_a() {
-  local from="" to="" b="" cy="" missing="" centres="" items="" how="" at="" size="" extras=""
+  local from="" to="" b="" cy="" missing="" centres="" items="" how="" at="" size="" extras="" first_look=""
   if ! launch; then
     row A1 FAIL "open did not start Redactor within 30 s (see logs/open.log)"
     return 1
@@ -656,6 +656,24 @@ challenge_a() {
     row A1 PASS "dark mode on ($dark_how): window on screen $fr_wait ms after open; $fr_n pictures in its first 2 s, none light (ms:look):$fr_list"
   fi
   wait_for 30 shown_full || true
+  # A5 the first look is a Mac's (F19): read as soon as the window is full size, perhaps before
+  # app_info has answered: no Windows caption buttons in the page and no 'Ctrl' keycaps.
+  if [ "$ax_ok" -eq 1 ]; then
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      first_look=$(ax_text)
+      [ -n "$first_look" ] && break
+      sleep 0.1
+    done
+    if [ -z "$first_look" ]; then
+      row A5 SKIPPED "the window's accessibility tree was still empty 1 s after it showed: look at A-window.png"
+    elif grep -q -E $'^AXButton\t(Minimize|Maximize)$' <<<"$first_look" || grep -q -w Ctrl <<<"$first_look"; then
+      row A5 FAIL "the first look is Windows' (F19): $(grep -E $'^AXButton\t(Minimize|Maximize)$|Ctrl' <<<"$first_look" | head -n 3 | tr '\t\n' ' ;')"
+    else
+      row A5 PASS "the first look is a Mac's: no Minimize or Maximize button in the page and no 'Ctrl' in its texts, read as soon as the window was full size"
+    fi
+  else
+    row A5 SKIPPED "no accessibility here to read the first look: look at A-window.png"
+  fi
   sleep 3
   shot A-window
   # Access may be granted while the web view still answers nothing: then the shots decide.
