@@ -251,6 +251,11 @@ fn create_main_window(app: &AppHandle, settings: &Settings) -> tauri::Result<Web
         Some(script) => builder.initialization_script(&script),
         None => builder,
     };
+    // The page knows this OS from its first frame (its title bar and keys), not from app_info.
+    let builder = match crate::first_frame::page_os_script(st.platform.name) {
+        Some(script) => builder.initialization_script(&script),
+        None => builder,
+    };
     let window = st.platform.webview.prepare(builder).build()?;
     // `System`: the desktop's light or dark preference as the page sees it, read from the new
     // window before the event loop draws it, so a light desktop does not see a dark first frame.

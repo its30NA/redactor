@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS and Linux: on a slow first start the window no longer shows Windows keycaps (`Ctrl`) and
+  Windows minimise, maximise and close buttons for its first seconds. The app now tells the page its
+  system before the page draws anything, instead of after the page asks.
+
 ## [2.2.0] - 2026-12-03
 
 ### Added

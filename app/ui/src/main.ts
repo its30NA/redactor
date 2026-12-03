@@ -20,6 +20,10 @@ async function boot(): Promise<void> {
     const os = q.get('os');
     const hotkey = q.get('hotkey');
     const info = q.get('appinfo');
+    // As the shell's page_os.js names the OS at document start.
+    if (os === 'macos' || os === 'linux') {
+      Object.defineProperty(window, '__REDACTOR_OS__', { value: os, configurable: true });
+    }
     installMockBackend({
       scanLatencyMs: q.has('latency') ? Number(q.get('latency')) : undefined,
       session: q.get('session') === 'empty' ? 'empty' : 'demo',
