@@ -1,5 +1,5 @@
-// The windows on screen, and bringing an app to the front, for tools/ci/macos-smoke.sh.
-// Built with `swiftc -o windows windows.swift`.
+// The windows on screen, and bringing an app to the front, for tools/ci/macos-smoke.sh and
+// tools/ci/mac-sim.sh. Built with `swiftc -o windows windows.swift`.
 //
 //   windows list                 one line per window:
 //                                <owner>\t<layer>\t<width>x<height>\t<onscreen>\t<pid>\t<x>,<y>
@@ -9,6 +9,9 @@
 //                                let the frontmost app hand over), it clicks the left end of the
 //                                app's largest window's title bar, as a person would.
 //   windows frontmost            the pid of the frontmost app
+//   windows id <pid> [layer]     the number of that app's largest window on screen at that layer
+//                                (default 0, ordinary windows), for `screencapture -l`; exit 1
+//                                when it has none
 //
 // Owner names, layers and bounds need no permission; window titles would (Screen Recording), so
 // they are not read.
@@ -20,6 +23,7 @@ struct Window {
     let bounds: CGRect
     let onscreen: Bool
     let pid: pid_t
+    let number: Int
 }
 
 func windows() -> [Window] {
@@ -37,7 +41,8 @@ func windows() -> [Window] {
             layer: w[kCGWindowLayer as String] as? Int ?? -1,
             bounds: bounds,
             onscreen: w[kCGWindowIsOnscreen as String] as? Bool ?? false,
-            pid: pid_t(w[kCGWindowOwnerPID as String] as? Int ?? -1))
+            pid: pid_t(w[kCGWindowOwnerPID as String] as? Int ?? -1),
+            number: w[kCGWindowNumber as String] as? Int ?? -1)
     }
 }
 
@@ -93,7 +98,16 @@ case "activate" where args.count == 2:
     }
 case "frontmost":
     print(frontmostPid())
+case "id" where args.count == 2 || args.count == 3:
+    guard let pid = pid_t(args[1]), let layer = Int(args.count == 3 ? args[2] : "0") else {
+        FileHandle.standardError.write(Data("windows: the pid and the layer must be numbers\n".utf8))
+        exit(2)
+    }
+    let mine = windows().filter { $0.pid == pid && $0.layer == layer && $0.onscreen && $0.number > 0 }
+    guard let w = mine.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })
+    else { exit(1) }
+    print(w.number)
 default:
-    FileHandle.standardError.write(Data("usage: windows list | windows activate <pid> | windows frontmost\n".utf8))
+    FileHandle.standardError.write(Data("usage: windows list | windows activate <pid> | windows frontmost | windows id <pid> [layer]\n".utf8))
     exit(2)
 }

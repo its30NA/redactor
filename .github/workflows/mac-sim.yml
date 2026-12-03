@@ -1,0 +1,126 @@
+name: Mac hand test (scripted)
+
+# The Mac hand test, scripted (tools/ci/mac-sim.sh): the universal disk image installed as a user
+# installs it, then a person's first use of Redactor (challenges A to N) on real macOS, on Apple
+# silicon and on Intel. Window-only shots and a results table in the artifact and the job summary.
+# Started by hand, or by a push to the mac-sim branch; never on main, port or tags.
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "The disk image: build it here (as CI's bundle-macos does), or download the release's"
+        type: choice
+        options: [build, release]
+        default: build
+      tag:
+        description: "The release to download when the disk image comes from a release"
+        type: string
+        default: v2.2.0
+  push:
+    branches: [mac-sim]
+
+# It needs no secrets and only reads the repository and its releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  dmg:
+    name: Disk image (${{ inputs.app || 'build' }})
+    # A dispatch may name any branch or tag: this workflow stays off main, port and tags.
+    if: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/port' && !startsWith(github.ref, 'refs/tags/') }}
+    # A download needs no Mac.
+    runs-on: ${{ inputs.app == 'release' && 'ubuntu-latest' || 'macos-latest' }}
+    timeout-minutes: 60
+    env:
+      APP_SOURCE: ${{ inputs.app || 'build' }}
+      TAG: ${{ inputs.tag || 'v2.2.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Built as CI's bundle-macos job builds it: the release's own script and path remapping.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.APP_SOURCE == 'build'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+      - name: Toolchain
+        if: env.APP_SOURCE == 'build'
+        run: rustup show active-toolchain || rustup toolchain install
+      # Set before rust-cache, whose key includes RUSTFLAGS.
+      - name: Path remapping
+        if: env.APP_SOURCE == 'build'
+        run: |
+          set -euo pipefail
+          flags="$(tools/release/remap-path-flags.sh "$GITHUB_WORKSPACE")"
+          echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: env.APP_SOURCE == 'build'
+      # The Tauri context macro embeds the built UI, so the app crate needs app/ui/dist to compile.
+      - name: Build the UI
+        if: env.APP_SOURCE == 'build'
+        working-directory: app/ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build and check the disk image
+        if: env.APP_SOURCE == 'build'
+        run: tools/release/bundle-macos.sh dist
+      # The release's own file, checked against the release's SHA256SUMS.
+      - name: Download the release's disk image
+        if: env.APP_SOURCE == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dmg="Redactor_${TAG#v}_universal.dmg"
+          mkdir -p dist
+          gh release download "$TAG" --repo "$REPO" --dir dist --pattern "$dmg" --pattern SHA256SUMS
+          (cd dist && grep -F "  $dmg" SHA256SUMS | sha256sum --check -)
+          rm dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-sim-dmg
+          path: dist/Redactor_*_universal.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  hand-test:
+    name: Hand test, scripted (${{ matrix.os }})
+    needs: dmg
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-sim-dmg
+          path: dist
+      # Installs into /Applications, takes over the desktop (keys, clicks, pasteboard, dark mode)
+      # and removes the app again. Each row PASS, FAIL or SKIPPED (a person's step), in the summary.
+      - name: The hand test, scripted
+        run: tools/ci/mac-sim.sh dist/Redactor_*_universal.dmg
+      - name: Upload shots, results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-sim-${{ matrix.os }}
+          path: mac-sim-out/
+          if-no-files-found: ignore
+          retention-days: 7
