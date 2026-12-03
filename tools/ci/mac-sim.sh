@@ -1282,7 +1282,7 @@ challenge_l() {
 # 0.5 Gatekeeper and a quarantined copy (as a browser download would be), last: on a Mac that
 # blocks it, its alert stays on screen.
 challenge_q() {
-  local copy="$work/quarantined/Redactor.app" before="" new="" started="" moved_before=""
+  local copy="$work/quarantined/Redactor.app" before="" new="" started="" moved_before="" open_pid="" held=0
   mkdir -p "$work/quarantined"
   if ! ditto "$app" "$copy" 2>>"$work/ditto.log"; then
     row 0.5 FAIL "could not copy the app for the quarantine check"
@@ -1293,8 +1293,18 @@ challenge_q() {
   # A quarantined app may run from a translocated copy (a random folder): a process there that
   # was not there before counts as this copy.
   moved_before=$(pgrep -f -- "$translocated" || true)
-  open "$copy" >>"$work/open-quarantined.log" 2>&1 || true
+  # Where Gatekeeper blocks the copy, macOS holds its process while the alert waits for a click,
+  # and open waits with it (run 47121892738: open never returned). So open runs in the background
+  # and is never waited on: still running after 8 s means the launch is held.
+  open "$copy" >>"$work/open-quarantined.log" 2>&1 &
+  open_pid=$!
+  pids+=("$open_pid")
   sleep 8
+  held=0
+  if kill -0 "$open_pid" 2>/dev/null; then
+    held=1
+    kill -9 "$open_pid" 2>/dev/null || true
+  fi
   started=$(
     {
       pgrep -f -- '/quarantined/Redactor\.app/Contents/MacOS/Redactor' || true
@@ -1302,9 +1312,12 @@ challenge_q() {
     } | tr '\n' ' ' | sed 's/ $//'
   )
   new=$(new_owners "$before")
-  if [ -n "$started" ]; then
-    # shellcheck disable=SC2086 # one pid per word
-    kill $started 2>/dev/null || true
+  # A held process may not act on SIGTERM.
+  # shellcheck disable=SC2086 # one pid per word
+  if [ -n "$started" ]; then kill -9 $started 2>/dev/null || true; fi
+  if [ "$held" -eq 1 ]; then
+    row 0.5 PASS "a copy with a browser's quarantine flag did not open within 8 s: open was still waiting for the launch, held by Gatekeeper ($gk_status; a held process: ${started:+yes}${started:-no}); new windows on screen: $new (the alert); macOS blocks it, as the release notes say; Open Anyway is 0.3"
+  elif [ -n "$started" ]; then
     row 0.5 SKIPPED "a copy with a browser's quarantine flag started ($gk_status): this machine does not block downloads, so the block a person meets cannot be seen here"
   else
     row 0.5 PASS "a copy with a browser's quarantine flag did not start within 8 s ($gk_status); new windows on screen: $new (the alert); macOS blocks it, as the release notes say; Open Anyway is 0.3"

@@ -115,6 +115,8 @@ jobs:
       # Installs into /Applications, takes over the desktop (keys, clicks, pasteboard, dark mode)
       # and removes the app again. Each row PASS, FAIL or SKIPPED (a person's step), in the summary.
       - name: The hand test, scripted
+        # A full run takes about 5 minutes; a hang stops here and leaves time for the upload.
+        timeout-minutes: 15
         run: tools/ci/mac-sim.sh dist/Redactor_*_universal.dmg
       - name: Upload shots, results and logs
         if: always()
