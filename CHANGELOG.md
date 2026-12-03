@@ -11,6 +11,8 @@ All notable changes to this project are documented here. The format follows
 - macOS and Linux: on a slow first start the window no longer shows Windows keycaps (`Ctrl`) and
   Windows minimise, maximise and close buttons for its first seconds. The app now tells the page its
   system before the page draws anything, instead of after the page asks.
+- The command palette puts the best match first: typing `scrub` and pressing Return now scrubs the
+  clipboard ("Scrub the clipboard now") instead of running "Paste and scrub", which only contains the word.
 
 ## [2.2.0] - 2026-12-03
 
