@@ -1078,7 +1078,8 @@ challenge_n() {
   fi
   key x cmd shift || true
 
-  # N2 a notice of the hotkey, Settings open, Tab to the notice's button, Esc.
+  # N2 a notice of the hotkey, Settings open, Shift+Tab to the notice's button, Esc. Sheets keep
+  # Tab inside; the notices over them are part of that round, right before its top (focus-cycle.ts).
   if [ "$ax_ok" -ne 1 ]; then
     row N2 SKIPPED "no accessibility here to see where the focus is"
     return 0
@@ -1093,7 +1094,7 @@ challenge_n() {
   if [[ $seen != *"Screen-capture shield"* ]]; then ax press "$app_pid" Settings >/dev/null || true; fi
   t0=$(now_ms)
   while [ "$tabs" -lt 20 ]; do
-    key tab || true
+    key tab shift || true
     tabs=$((tabs + 1))
     f=$(ax focused "$app_pid" || true)
     case "$f" in
@@ -1105,7 +1106,7 @@ challenge_n() {
   done
   el=$(($(now_ms) - t0))
   if [ -z "$reached" ]; then
-    keyed N2 0 "Tab did not reach the notice's button: $tabs presses in $el ms (a notice leaves after 3.6 s); the focus ended on: $(printf '%s' "$f" | tr '\t' ' ')"
+    keyed N2 0 "Shift+Tab did not reach the notice's button: $tabs presses in $el ms (a notice leaves after 3.6 s unless focused); the focus ended on: $(printf '%s' "$f" | tr '\t' ' ')"
     return 0
   fi
   shot N2-notice-focused
@@ -1114,7 +1115,7 @@ challenge_n() {
   t=$(ax_text)
   keep N2 "$t"
   if [[ $t != *"Clipboard scrubbed"* && $t == *"Screen-capture shield"* ]]; then
-    keyed N2 1 "Settings open, $tabs Tabs ($el ms) put the focus on the notice's $(printf '%s' "$reached" | cut -f2) button; Esc closed the notice and Settings stayed open"
+    keyed N2 1 "Settings open, $tabs Shift+Tabs ($el ms) put the focus on the notice's $(printf '%s' "$reached" | cut -f2) button; Esc closed the notice and Settings stayed open"
   else
     keyed N2 0 "after Esc on the notice's button: notice $([[ $t == *"Clipboard scrubbed"* ]] && echo "still there" || echo gone), Settings $([[ $t == *"Screen-capture shield"* ]] && echo open || echo closed)"
   fi
