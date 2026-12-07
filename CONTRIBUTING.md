@@ -257,7 +257,8 @@ machine.
    or the Node major version from the workflows'; a newer Node 22 release it does not notice.
 2. **Changelog.** Rename `## [Unreleased]` in `CHANGELOG.md` to `## [<version>] - <date>`, with its
    **Known limits** and **Not tested by hand** lists brought up to date. The section becomes the release
-   notes.
+   notes. The date is the metainfo's `<release>` date: when the release day moves, change both
+   (`check-version.sh` fails when any metainfo release date differs from its CHANGELOG heading).
 3. **Check.** `tools/release/check-version.sh v<version>` and `tools/release/changelog-section.sh
    v<version>` pass, the [hand tests](#run-before-each-release) are done, and CI is green on the commit.
 4. **Tag** the merged commit on `main` as `v<version>` and push the tag to GitHub.
