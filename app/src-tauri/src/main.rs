@@ -5,7 +5,7 @@ fn main() {
     redactor_app::platform::no_core_dumps();
     // Before any platform, display or Tauri call: an installed package can be checked with no
     // desktop at all.
-    if redactor_app::cli::version_requested(&std::env::args().collect::<Vec<_>>()) {
+    if redactor_app::cli::version_requested(&redactor_app::cli::args()) {
         println!("{}", redactor_app::cli::version_line());
         return;
     }

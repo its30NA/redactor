@@ -118,7 +118,7 @@ pub fn run() -> Result<(), platform::Unavailable> {
             std::thread::spawn(move || {
                 warm.engines.get(true);
             });
-            if cli::scrub_requested(&args()) {
+            if cli::scrub_requested(&cli::args()) {
                 if st.platform.clipboard.needs_focus() {
                     hold_start_scrub(&handle);
                 } else {
@@ -308,14 +308,6 @@ pub fn notify(app: &AppHandle, body: &str) {
         .title("Redactor")
         .body(body)
         .show();
-}
-
-/// This process's arguments. One that is not valid Unicode is kept lossily (it is never the
-/// flag), where `std::env::args` would panic.
-fn args() -> Vec<String> {
-    std::env::args_os()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect()
 }
 
 /// A hotkey press, the tray's scrub item, `--scrub-clipboard` or the window's "Scrub now".
