@@ -2506,6 +2506,39 @@ mod tests {
         }
     }
 
+    /// `my`/`our` declare a Perl variable only with a sigil or a list after them
+    /// (`my $password = …`); `my password: …` in a chat or notes is prose. Values are fake.
+    #[test]
+    fn my_before_a_key_is_a_declaration_only_with_a_sigil() {
+        for (line, value) in [
+            ("my password: Tr0ub4dor&3x", "Tr0ub4dor&3x"),
+            (
+                "my password: Tr0ub4dor&3x for the staging db",
+                "Tr0ub4dor&3x",
+            ),
+            ("our wifi password: Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+        ] {
+            let at = line.find(value).unwrap();
+            let (before, after) = (&line[..at], &line[at + value.len()..]);
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(
+                    !out.contains(value) && out.starts_with(before) && out.ends_with(after),
+                    "{line:?} at {s:?}: {out:?}"
+                );
+            }
+        }
+        for line in [
+            "my $password = $ENV{DB_PASSWORD};",
+            "my $token = get_token($user);",
+            "our $api_key = $config->{api_key};",
+            "my ($user, $password) = @_;",
+            "my password: see the vault",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+    }
+
     /// A call with keyword or several arguments is code, not a literal password: Django and
     /// Flask auth code stays intact. `Summer(2024)` is still a password.
     #[test]

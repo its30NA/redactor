@@ -2087,18 +2087,20 @@ fn is_args_prefix(prefix: &str) -> bool {
 }
 
 /// Declaration keywords at the start of the line (`let`, `const`, `def`, `self.`): a code
-/// statement.
+/// statement. Perl's `my` and `our` declare a variable with a sigil or a list
+/// (`my $password`, `my ($user, $password)`); `my password: v` is a sentence.
 fn is_code_prefix(prefix: &str) -> bool {
     let p = uncommented(prefix);
     let first = p.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+    if matches!(first, "my" | "our") {
+        return p[first.len()..].contains(['$', '@', '%', '(']);
+    }
     matches!(
         first,
         "let"
             | "const"
             | "var"
             | "val"
-            | "my"
-            | "our"
             | "auto"
             | "final"
             | "private"
