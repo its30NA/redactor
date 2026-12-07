@@ -294,9 +294,9 @@ fn unchanged(read: &fs::Metadata, now: &fs::Metadata) -> bool {
 }
 
 /// Replaces the file at `path` with `bytes`, atomically: a temporary file in the same folder,
-/// with the file's permissions, renamed over it. Right before, the path is checked again
-/// without following links: it must still be the regular file that was read (`read_meta`),
-/// so a symlink swapped in after the walk is never followed.
+/// private while it is written, then given the file's permissions and renamed over it. Right
+/// before, the path is checked again without following links: it must still be the regular
+/// file that was read (`read_meta`), so a symlink swapped in after the walk is never followed.
 pub fn replace(path: &Path, bytes: &[u8], read_meta: &fs::Metadata) -> Result<(), String> {
     use std::io::Write;
     let now = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -325,17 +325,8 @@ pub fn replace(path: &Path, bytes: &[u8], read_meta: &fs::Metadata) -> Result<()
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (tmp, mut file) = (0..1000)
-        .find_map(|n| {
-            let tmp = dir.join(format!(".{name}.scrub-{}-{n}.tmp", std::process::id()));
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)
-                .ok()
-                .map(|f| (tmp, f))
-        })
-        .ok_or("cannot create a temporary file next to it")?;
+    let (tmp, mut file) =
+        create_temp(dir, &name).ok_or("cannot create a temporary file next to it")?;
     let written = file
         .write_all(bytes)
         .and_then(|()| file.set_permissions(now.permissions()))
@@ -347,6 +338,23 @@ pub fn replace(path: &Path, bytes: &[u8], read_meta: &fs::Metadata) -> Result<()
         return Err(e.to_string());
     }
     Ok(())
+}
+
+/// A new temporary file in `dir` for the content of the file `name`. On Unix it is 0600 from
+/// the start: the file's own permissions come only once the content is written, and until then
+/// other users must not read it (a 0600 `.env` would have a 0644 copy under the usual umask).
+fn create_temp(dir: &Path, name: &str) -> Option<(PathBuf, fs::File)> {
+    (0..1000).find_map(|n| {
+        let tmp = dir.join(format!(".{name}.scrub-{}-{n}.tmp", std::process::id()));
+        let mut open = fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        open.open(&tmp).ok().map(|f| (tmp, f))
+    })
 }
 
 #[cfg(test)]
@@ -374,6 +382,36 @@ mod tests {
         }
         // Nothing left behind.
         assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    /// Other users never get a readable copy while the new content is written, whatever the
+    /// umask (here usually 022, so a plain create would be 0644).
+    #[cfg(unix)]
+    #[test]
+    fn temp_file_is_created_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (tmp, file) = create_temp(d.path(), "a.env").unwrap();
+        let mode = file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "temp file mode {:o}", mode & 0o777);
+        assert!(tmp.starts_with(d.path()));
+    }
+
+    /// The private temp file never leaks into the result: the file keeps its own mode.
+    #[cfg(unix)]
+    #[test]
+    fn replace_keeps_original_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        for want in [0o644, 0o600, 0o640, 0o755] {
+            let p = d.path().join(format!("f{want:o}.env"));
+            fs::write(&p, "old").unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(want)).unwrap();
+            let (_, meta) = read(&p).unwrap();
+            replace(&p, b"new", &meta).unwrap();
+            let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, want, "{want:o} became {mode:o}");
+        }
     }
 
     #[test]

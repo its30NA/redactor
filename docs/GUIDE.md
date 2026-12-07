@@ -265,9 +265,11 @@ was left undecoded or an output could not be verified clean (a warning on stderr
 found secrets, it exits 1 even then.
 
 `--write` keeps each file's encoding, byte-order mark and permissions. It writes a temporary file next to
-the original and renames it over, so a file is never left half-written. Right before, it checks that the
-path is still the regular file it read: if it was replaced meanwhile (by a symbolic link, say), or is a
-symbolic link named on the command line, the file is left unchanged and the run ends with exit code 2.
+the original and renames it over, so a file is never left half-written. On Linux and macOS only you can
+read the temporary file while it is written; it gets the file's own permissions just before the rename.
+Before it writes, it checks that the path is still the regular file it read: if it was replaced meanwhile
+(by a symbolic link, say), or is a symbolic link named on the command line, the file is left unchanged and
+the run ends with exit code 2.
 Files in an older 8-bit encoding, and files that contain a NUL byte, are reported but not rewritten.
 
 ### `scrub check` and the pre-commit hook
