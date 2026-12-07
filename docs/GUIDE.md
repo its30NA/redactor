@@ -79,7 +79,7 @@ Detection is heuristic, so you stay in charge. Each entry in the findings list s
   already cover all of the selection.
 - **Remember** keeps the value for this session, so it is redacted wherever it appears from now on,
   including inside encoded text, until you forget it, quit, lock Windows or wipe. Use it for a password
-  that has no recognizable shape.
+  that has no recognizable shape. Remembering a value you kept stops keeping it.
 
 ### The Remembered sheet
 

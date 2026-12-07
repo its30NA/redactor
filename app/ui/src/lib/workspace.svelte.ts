@@ -590,8 +590,17 @@ class Workspace {
       toasts.show({ tone: 'warning', title: `At least ${MIN_SESSION_SECRET} characters`, detail: 'Shorter values would match too much.' });
       return false;
     }
+    // A kept value would stay kept, and raw, even once remembered (Keep exempts every finding
+    // of the value): remembering it says it is a secret after all.
+    const st = this.#input?.state.field(findingsField);
+    const kept = new Set<string>();
+    for (const f of this.#findingsIn(range.start, range.end)) {
+      const cur = f.kept && st ? currentRange(st, f) : null;
+      if (cur && cur.from < range.end && range.start < cur.to) kept.add(f.valueKey);
+    }
     const ok = await session.remember(this.inputText(), range.start, range.end, label);
     if (!ok) return false;
+    if (kept.size) this.keep = new Set([...this.keep].filter((k) => !kept.has(k)));
     toasts.show({
       tone: 'success',
       title: 'Remembered for this session',

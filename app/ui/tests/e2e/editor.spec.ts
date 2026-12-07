@@ -207,6 +207,23 @@ test.describe('editor', () => {
     await expect(redact).toBeDisabled();
   });
 
+  test('remember_on_a_kept_value_redacts_it', async ({ page, problems: _ }) => {
+    await openApp(page, '?session=empty');
+    await pasteAndWait(page);
+    const res = fixture('scan-demo');
+    const item = page.getByTestId('tier-certain').getByTestId('finding').first();
+    const key = await item.getAttribute('data-key');
+    await item.getByRole('button', { name: 'Keep' }).click();
+    const kept = page.getByTestId('tier-kept');
+    await expect(kept.locator(`[data-key="${key}"]`)).toBeVisible();
+    await expect(output(page).locator('.cm-chip')).toHaveCount(res.outputSpans.length - 2);
+    await kept.getByRole('button', { name: 'Remember' }).click();
+    await expect(page.locator('.toast', { hasText: 'Remembered for this session' })).toBeVisible();
+    await expect.poll(async () => (await scanRequests(page)).at(-1)?.keep).toEqual([]);
+    await expect(kept).toHaveCount(0);
+    await expect(output(page).locator('.cm-chip')).toHaveCount(res.outputSpans.length);
+  });
+
   test('selection_remember_calls_session_remember', async ({ page, problems: _ }) => {
     await openApp(page, '?session=empty');
     await pasteAndWait(page);
