@@ -1132,6 +1132,12 @@ pub(crate) fn pair(text: &str, key: &Key) -> Option<RawPair> {
         // inline tags around the key and separator are markup, not the value.
         separator(text, skip_closers(text, key.end))
             .map(|(sep, _, after)| (sep, false, skip_blank(text, skip_closers(text, after))))
+    } else if let Some(eq) = typed_assign(text, key.end, code) {
+        // `const password: string = v`, Go `var password string = v`: the value follows the
+        // `=` after the type annotation. The annotation makes the line code, where only a
+        // literal is a value (`password: str = Field(default=None)` is none).
+        code = true;
+        separator(text, eq)
     } else {
         separator(text, key.end)
     };
@@ -2105,6 +2111,42 @@ fn separator(text: &str, p: usize) -> Option<(Sep, bool, usize)> {
     let after = q + len;
     let post_blank = matches!(b.get(after), Some(b' ' | b'\t'));
     Some((sep, !pre_blank && !post_blank, skip_blank(text, after)))
+}
+
+/// A type annotation between a declared name (ending at `p`) and its `=`: `: string = v`,
+/// `: &'static str = v`, `: Optional[str] = v`, and in a code statement Go's ` string = v`.
+/// Returns where the `=` is. A field with no `=` after its type (`password: string;`), a
+/// parameter (`fn f(password: &str)`) or a YAML value (`password: string=abc`) has none.
+fn typed_assign(text: &str, p: usize, code: bool) -> Option<usize> {
+    let b = text.as_bytes();
+    let q = skip_blank(text, p);
+    let t = match b.get(q) {
+        Some(b':') if !matches!(b.get(q + 1), Some(b':' | b'=')) => q + 1,
+        Some(c) if code && q > p && c.is_ascii_alphabetic() => q,
+        _ => return None,
+    };
+    let le = line_end(text, t);
+    let eq = t + text[t..le].find('=')?;
+    // `==`, `=>`, `=~` compare or map; a value glued to the `=` is not code.
+    if !matches!(b.get(eq + 1), Some(b' ' | b'\t' | b'"' | b'\'' | b'`')) {
+        return None;
+    }
+    let ty = text[t..eq].trim();
+    if ty.is_empty() || ty.contains(['(', ')', '{', '}', ';', '"', '`']) {
+        return None;
+    }
+    // Python's `Optional[str]`, `List[str]`, `Dict[str, str]`.
+    let subscript = ty
+        .strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .is_some_and(|(head, inner)| {
+            head.starts_with(|c: char| c.is_ascii_alphabetic())
+                && head
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+                && inner.split(',').all(|t| super::is_type_name(t.trim()))
+        });
+    (super::is_type_name(ty) || subscript).then_some(eq)
 }
 
 fn skip_blank(text: &str, mut p: usize) -> usize {
