@@ -1175,7 +1175,7 @@ pub(crate) fn pair(text: &str, key: &Key) -> Option<RawPair> {
         // inline tags around the key and separator are markup, not the value.
         separator(text, skip_closers(text, key.end))
             .map(|(sep, _, after)| (sep, false, skip_blank(text, skip_closers(text, after))))
-    } else if let Some(eq) = typed_assign(text, key.end, code) {
+    } else if let Some(eq) = typed_assign(text, key.end, code).filter(|&eq| typed_value(text, eq)) {
         // `const password: string = v`, Go `var password string = v`: the value follows the
         // `=` after the type annotation. The annotation makes the line code, where only a
         // literal is a value (`password: str = Field(default=None)` is none).
@@ -2192,6 +2192,19 @@ fn typed_assign(text: &str, p: usize, code: bool) -> Option<usize> {
                 && inner.split(',').all(|t| super::is_type_name(t.trim()))
         });
     (super::is_type_name(ty) || subscript).then_some(eq)
+}
+
+/// The value after a type annotation's `=` (at `eq`) reads as code: a quoted literal, a
+/// keyword (`None`, `null`) or an expression (`Field(default=None)`, `os.getenv("X")`). A
+/// bare word that is none of these (`password: string = Tulip-Harbor-94`, not valid code)
+/// is read as before, with the annotation as part of the line.
+fn typed_value(text: &str, eq: usize) -> bool {
+    let v = skip_blank(text, eq + 1);
+    let v = text[v..line_end(text, v)].trim_end();
+    let v = v.strip_suffix(';').unwrap_or(v);
+    v.starts_with(['"', '\'', '`'])
+        || super::KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
+        || super::is_expression(v)
 }
 
 fn skip_blank(text: &str, mut p: usize) -> usize {

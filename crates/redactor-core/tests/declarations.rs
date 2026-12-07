@@ -175,3 +175,15 @@ fn doubled_single_quote_stays_inside_the_value() {
     assert_untouched("x = '''doc'''\n");
     assert_redacted("password = '''Tulip-Harbor-91'''\n", PW);
 }
+
+/// A bare word after a type's `=` that is no code (`password: string = Tulip-Harbor-91`) is
+/// still a value, as it was before the type annotation was read.
+#[test]
+fn bare_word_after_a_type_is_still_a_value() {
+    for text in [
+        format!("password: string = {PW}\n"),
+        format!("  password: str = {PW}\n"),
+    ] {
+        assert_redacted(&text, PW);
+    }
+}
