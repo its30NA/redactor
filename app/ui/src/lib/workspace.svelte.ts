@@ -22,16 +22,9 @@ import {
   setFindings,
   settleFindings,
 } from './editor/findings';
+import { addManual, clearManual, dropManual, manualExtension, manualField } from './editor/manual';
 import { hoverChip, outputExtension, setOutput, settleOutput } from './editor/output';
-import {
-  addRange,
-  coversText,
-  mapRanges,
-  minimalChange,
-  removeOverlapping,
-  selectionToManual,
-  type Range,
-} from './editor/positions';
+import { coversText, minimalChange, selectionToManual, type Range } from './editor/positions';
 import { inputExtensions, outputExtensions } from './editor/setup';
 import { EMPTY_GROUPS, freshKeys, groupFindings, type FindingGroup } from './findings';
 import { buildScanRequest, definitelyTooLarge } from './scan-request';
@@ -72,7 +65,6 @@ class Workspace {
   tooLarge = $state<{ chars: number; bytes: number | null } | null>(null);
   error = $state(false);
   keep = $state.raw<ReadonlySet<string>>(new Set());
-  manual = $state.raw<readonly Range[]>([]);
   selection = $state.raw<SelectionInfo | null>(null);
   inputFocused = $state(false);
   hovered = $state<string | null>(null);
@@ -118,6 +110,7 @@ class Workspace {
   inputExtensions(): Extension {
     return inputExtensions([
       findingsExtension(),
+      manualExtension(),
       EditorView.updateListener.of((u) => this.#onInput(u)),
       EditorView.domEventHandlers({
         // Every paste goes through the shell's clipboard read, which refuses password-manager
@@ -186,7 +179,7 @@ class Workspace {
       this.#showTooLarge(len, null);
       return null;
     }
-    return buildScanRequest(view.state.doc.toString(), settings.value, this.keep, this.manual);
+    return buildScanRequest(view.state.doc.toString(), settings.value, this.keep, view.state.field(manualField).ranges);
   }
 
   #showTooLarge(chars: number, bytes: number | null) {
@@ -245,7 +238,6 @@ class Workspace {
       const doc = u.state.doc;
       this.length = doc.length;
       this.lines = doc.lines;
-      if (this.manual.length) this.manual = mapRanges(this.manual, (p, a) => u.changes.mapPos(p, a));
       if (doc.length === 0) {
         this.#scheduler.cancel();
         this.response = null;
@@ -254,6 +246,14 @@ class Workspace {
         this.#setOutput('', { spans: [], findings: [], fresh: new Set(), motion: false });
       } else {
         this.stale = this.response !== null;
+        // A selection redaction whose text was deleted with no copy left: if that text comes
+        // back (a cut and paste), it is not redacted any more.
+        if (u.state.field(manualField).lost > u.startState.field(manualField).lost)
+          toasts.show({
+            tone: 'info',
+            title: 'Redaction removed with its text',
+            detail: 'No copy of it is left. If you paste it back, select it and choose Redact again.',
+          });
         const pasted = u.transactions.some((tr) => tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop'));
         if (pasted) {
           this.#moment = 'paste';
@@ -375,7 +375,6 @@ class Workspace {
     const view = this.#input;
     if (!view) return;
     this.keep = new Set();
-    this.manual = [];
     this.response = null;
     this.tooLarge = null;
     // New text, so no file name: open() sets its own after this.
@@ -384,7 +383,7 @@ class Workspace {
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
       selection: { anchor: 0 },
-      effects: [setFindings.of({ findings: [], fresh: new Set() }), EditorView.scrollIntoView(0)],
+      effects: [setFindings.of({ findings: [], fresh: new Set() }), clearManual.of(null), EditorView.scrollIntoView(0)],
       userEvent: 'input.paste',
     });
     this.#output?.dispatch({ effects: EditorView.scrollIntoView(0) });
@@ -476,7 +475,6 @@ class Workspace {
     this.#scheduler.cancel();
     clearTimeout(this.#settleTimer);
     this.keep = new Set();
-    this.manual = [];
     this.response = null;
     this.tooLarge = null;
     this.stale = false;
@@ -534,16 +532,18 @@ class Workspace {
     this.#scheduler.now();
   }
 
-  /** Keep for a manual finding: drop the selection ranges behind it. */
+  /** Keep for a manual finding: drop the selection ranges behind every copy of its value. */
   unredactManual(group: FindingGroup): void {
-    const st = this.#input?.state.field(findingsField);
-    let manual = [...this.manual];
+    const view = this.#input;
+    if (!view) return;
+    const st = view.state.field(findingsField);
+    const effects = [];
     for (const id of group.ids) {
       const f = this.response?.findings[id];
-      const cur = f && st ? currentRange(st, f) : null;
-      if (cur) manual = removeOverlapping(manual, { start: cur.from, end: cur.to });
+      const cur = f ? currentRange(st, f) : null;
+      if (cur) effects.push(dropManual.of({ start: cur.from, end: cur.to }));
     }
-    this.manual = manual;
+    view.dispatch({ effects });
     this.#scheduler.now();
   }
 
@@ -556,9 +556,11 @@ class Workspace {
       keep.delete(sel.keptKey);
       this.keep = keep;
     }
-    if (sel.uncovered) this.manual = addRange(this.manual, sel);
+    view.dispatch({
+      selection: { anchor: sel.end },
+      effects: sel.uncovered ? addManual.of({ start: sel.start, end: sel.end }) : [],
+    });
     if (sel.keptKey || sel.uncovered) this.#scheduler.now();
-    view.dispatch({ selection: { anchor: sel.end } });
     this.selection = null;
   }
 

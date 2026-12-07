@@ -101,6 +101,20 @@ export function mergeRanges(ranges: readonly Range[]): Range[] {
 
 export const addRange = (ranges: readonly Range[], r: Range): Range[] => mergeRanges([...ranges, r]);
 
+/** `ranges` with exactly `r` cut out of them (a range it splits becomes two). */
+export function subtractRange(ranges: readonly Range[], r: Range): Range[] {
+  const out: Range[] = [];
+  for (const m of ranges) {
+    if (m.end <= r.start || m.start >= r.end) {
+      out.push(m);
+      continue;
+    }
+    if (m.start < r.start) out.push({ start: m.start, end: r.start });
+    if (m.end > r.end) out.push({ start: r.end, end: m.end });
+  }
+  return out;
+}
+
 /** Drops every range that overlaps `r` (un-redacting a manual finding). */
 export const removeOverlapping = (ranges: readonly Range[], r: Range): Range[] =>
   ranges.filter((m) => m.end <= r.start || m.start >= r.end);

@@ -72,6 +72,37 @@ async function dragSelectFrom(page: Page, first: string, last: string, nth = 0) 
   await page.mouse.up();
 }
 
+/** A word no detector finds, on lines 1, 5 and 9 (the mock passes unknown text through). */
+const MANUAL_VALUE = 'bluefinch42';
+const MANUAL_TEXT = [
+  `login ${MANUAL_VALUE} for the build box`,
+  'step two',
+  'step three',
+  'step four',
+  `retry with ${MANUAL_VALUE} again`,
+  'step six',
+  'step seven',
+  'step eight',
+  `last try ${MANUAL_VALUE} then stop`,
+].join('\n');
+
+/** Paste MANUAL_TEXT and redact the value on line 1; the other two copies follow. */
+async function redactOnLineOne(page: Page) {
+  await page.evaluate((t) => window.__REDACTOR_MOCK__?.setClipboard(t), MANUAL_TEXT);
+  await pasteAndWait(page);
+  await dragSelect(page, MANUAL_VALUE);
+  await page.getByTestId('selection-bar').getByRole('button', { name: 'Redact' }).click();
+  await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(3);
+}
+
+/** Select line 1 with its line break and delete it. */
+async function deleteLineOne(page: Page) {
+  await input(page).locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+Home'); // the host's key: Cmd+Home on a Mac
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Backspace');
+}
+
 test.describe('editor', () => {
   test('harsh_paste_highlights_exact_utf16_ranges', async ({ page, problems: _ }) => {
     await openApp(page, '?clipboard=harsh');
@@ -222,6 +253,52 @@ test.describe('editor', () => {
     await expect.poll(async () => (await scanRequests(page)).at(-1)?.keep).toEqual([]);
     await expect(kept).toHaveCount(0);
     await expect(output(page).locator('.cm-chip')).toHaveCount(res.outputSpans.length);
+  });
+
+  test('manual_redaction_follows_its_value_when_the_first_copy_is_deleted', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await redactOnLineOne(page);
+    await deleteLineOne(page);
+    const rest = MANUAL_TEXT.slice(MANUAL_TEXT.indexOf('\n') + 1);
+    const start = rest.indexOf(MANUAL_VALUE);
+    await expect.poll(async () => (await scanRequests(page)).at(-1)?.manual).toEqual([{ start, end: start + MANUAL_VALUE.length }]);
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(2);
+    await expect(page.getByTestId('finding').filter({ hasText: 'Manual' })).toContainText('×2');
+  });
+
+  test('undo_brings_back_a_deleted_manual_redaction', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await redactOnLineOne(page);
+    await deleteLineOne(page);
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(2);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.getByTestId('input-count')).toContainText(`${MANUAL_TEXT.length} chars`);
+    const start = MANUAL_TEXT.indexOf(MANUAL_VALUE);
+    await expect.poll(async () => (await scanRequests(page)).at(-1)?.manual).toEqual([{ start, end: start + MANUAL_VALUE.length }]);
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(3);
+  });
+
+  test('keep_on_a_moved_manual_redaction_stops_redacting_every_copy', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await redactOnLineOne(page);
+    await deleteLineOne(page);
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(2);
+    await page.getByTestId('finding').filter({ hasText: 'Manual' }).getByRole('button', { name: 'Keep' }).click();
+    await expect.poll(async () => (await scanRequests(page)).at(-1)?.manual).toEqual([]);
+    await expect(output(page).locator('.cm-chip')).toHaveCount(0);
+  });
+
+  test('a_manual_redaction_deleted_with_no_copy_left_says_so', async ({ page, problems: _ }) => {
+    await openApp(page);
+    const text = `login ${MANUAL_VALUE} for the build box\nnothing else here`;
+    await page.evaluate((t) => window.__REDACTOR_MOCK__?.setClipboard(t), text);
+    await pasteAndWait(page);
+    await dragSelect(page, MANUAL_VALUE);
+    await page.getByTestId('selection-bar').getByRole('button', { name: 'Redact' }).click();
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(1);
+    await deleteLineOne(page);
+    await expect(page.locator('.toast', { hasText: 'Redaction removed with its text' })).toBeVisible();
+    await expect.poll(async () => (await scanRequests(page)).at(-1)?.manual).toEqual([]);
   });
 
   test('selection_remember_calls_session_remember', async ({ page, problems: _ }) => {
