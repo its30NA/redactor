@@ -892,15 +892,51 @@ pub(crate) const WEAK_VOID: &[&str] = &[
     "file",
 ];
 
+/// Words of a password rule: `MinLength8` and `minimum12chars` describe a password, they
+/// are not one.
+pub(crate) const POLICY_WORDS: &[&str] = &[
+    "min",
+    "max",
+    "minimum",
+    "maximum",
+    "length",
+    "len",
+    "char",
+    "chars",
+    "characters",
+    "digits",
+    "letters",
+    "numbers",
+    "symbols",
+    "special",
+    "upper",
+    "lower",
+    "uppercase",
+    "lowercase",
+];
+
+/// Pairs of words that make a sentence where neither word does alone: `same as before`.
+/// `as` alone stays out of [`FUNCTION_WORDS`], so `purple monkey as dishwasher` is still a
+/// passphrase.
+pub(crate) const PROSE_PAIRS: &[(&str, &str)] = &[
+    ("same", "as"),
+    ("as", "before"),
+    ("as", "above"),
+    ("as", "below"),
+    ("as", "discussed"),
+    ("as", "usual"),
+    ("as", "agreed"),
+];
+
 /// Articles, pronouns, prepositions and auxiliaries: a multi-word value holding one is a
 /// sentence (`Enter your password`, `Too many attempts`), not a passphrase.
 pub(crate) const FUNCTION_WORDS: &[&str] = &[
     "the", "a", "an", "your", "my", "our", "their", "his", "her", "its", "is", "are", "was",
-    "were", "be", "been", "to", "of", "for", "in", "on", "at", "as", "and", "or", "not", "no",
-    "please", "enter", "too", "this", "that", "it", "you", "we", "has", "have", "will", "must",
-    "can", "should", "with", "der", "die", "das", "ein", "eine", "ihr", "ihre", "ist", "sind",
-    "bitte", "nicht", "und", "oder", "sie", "le", "la", "les", "un", "une", "votre", "est", "pas",
-    "et", "el", "los", "las", "una", "su", "tu", "es", "y",
+    "were", "be", "been", "to", "of", "for", "in", "on", "at", "and", "or", "not", "no", "please",
+    "enter", "too", "this", "that", "it", "you", "we", "has", "have", "will", "must", "can",
+    "should", "with", "der", "die", "das", "ein", "eine", "ihr", "ihre", "ist", "sind", "bitte",
+    "nicht", "und", "oder", "sie", "le", "la", "les", "un", "une", "votre", "est", "pas", "et",
+    "el", "los", "las", "una", "su", "tu", "es", "y",
     // pointers to where the secret is: `Password: see email`, `Zugangscode: siehe E-Mail`
     "see", "siehe", "voir", "ver", "vedi",
 ];

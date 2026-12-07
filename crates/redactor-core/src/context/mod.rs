@@ -504,12 +504,67 @@ fn first_word(text: &str, key: &Key, p: &RawPair) -> Option<RawPair> {
         && !unbalanced(w)
         && !never_a_value(v, key.class.label)
         && !bracketed_name(v)
+        && !technical_word(w)
         && (value_score(w) >= 0.5 || looks_like_password(w) && w.chars().any(char::is_lowercase))
         && prose_like(&v[cut..]);
     ok.then(|| RawPair {
         value: Some(r.start..r.start + w.len()),
         ..p.clone()
     })
+}
+
+/// A word that names how a secret is made or checked, not the secret: a technical term
+/// (`argon2id`, `OAuth2`), one in parts (`PBKDF2-SHA256`) or at the start (`utf8mb4`,
+/// `Base64Encoded`), a version (`v2.4.1`) or policy words with a number (`MinLength8`,
+/// `minimum12chars`).
+fn technical_word(w: &str) -> bool {
+    let lower = w.to_ascii_lowercase();
+    let version = lower.strip_prefix('v').unwrap_or(&lower);
+    if version.contains('.')
+        && version
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    if is_tech_term(w)
+        || w.split(['-', '_'])
+            .filter(|p| !p.is_empty())
+            .all(is_tech_term)
+    {
+        return true;
+    }
+    if lexicon::TECH_TERMS
+        .iter()
+        .any(|t| t.len() >= 4 && lower.starts_with(t))
+    {
+        return true;
+    }
+    // Letter runs, split at digits and at a lower-to-upper change.
+    let mut runs: Vec<String> = Vec::new();
+    let mut prev: Option<char> = None;
+    for c in w.chars() {
+        if !c.is_ascii_alphabetic() {
+            if !c.is_ascii_digit() {
+                return false;
+            }
+            prev = None;
+            continue;
+        }
+        let split = prev.is_none_or(|p| p.is_ascii_lowercase() && c.is_ascii_uppercase());
+        if split {
+            runs.push(String::new());
+        }
+        if let Some(r) = runs.last_mut() {
+            r.push(c.to_ascii_lowercase());
+        }
+        prev = Some(c);
+    }
+    !runs.is_empty()
+        && w.bytes().any(|b| b.is_ascii_digit())
+        && runs
+            .iter()
+            .all(|r| lexicon::POLICY_WORDS.contains(&r.as_str()))
 }
 
 /// The default of `${NAME:-v}`, `${NAME-v}`, `${NAME:=v}` or `${NAME=v}`, as a range of `v`
@@ -1606,6 +1661,9 @@ fn prose_like(v: &str) -> bool {
                 || lexicon::FUNCTION_WORDS.contains(&w.as_str())
                 || lexicon_phrase_word(w)
         })
+        || words
+            .windows(2)
+            .any(|p| lexicon::PROSE_PAIRS.contains(&(p[0].as_str(), p[1].as_str())))
 }
 
 /// Ends with sentence punctuation; a last word with digits (`Hello World 123!`) ends a
@@ -2503,6 +2561,19 @@ mod tests {
             "Password: SHA-256 hashed with bcrypt",
         ] {
             assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+        // `as` alone does not make a passphrase a sentence; `same as`, `as before` do.
+        for (line, value) in [
+            (
+                "password: purple monkey as dishwasher",
+                "purple monkey as dishwasher",
+            ),
+            ("passphrase: tiger as lamp river", "tiger as lamp river"),
+        ] {
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(value), "{line:?} at {s:?}: {out:?}");
+            }
         }
     }
 
