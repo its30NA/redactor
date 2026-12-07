@@ -75,7 +75,7 @@
       "tier": "certain",
       "confidence": 0.95,
       "detector": "jwt",
-      "reason": "eyJ… . … . … (header decodes to JSON with alg/typ)",
+      "reason": "eyJ… . … . … (header decodes to JSON with alg/typ); JWE with 5 parts; wrapped after a dot",
       "source": "pattern",
       "valueKey": "88e0ce84fe096243896870c4ad587b34",
       "placeholder": "[REDACTED: JSON Web Token]",
