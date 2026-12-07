@@ -213,7 +213,10 @@ impl PemDetector {
         }
         // No END marker (truncated paste): cover the base64 body that follows, if there is
         // enough of it to be key material.
-        unterminated_body(&text[body_from..limit]).map(|end| body_from + end)
+        let body = &text[body_from..limit];
+        unterminated_body(body)
+            .or_else(|| quoted_body(body))
+            .map(|end| body_from + end)
     }
 }
 
@@ -274,6 +277,47 @@ enum Piece {
     Last,
     /// Not body text.
     Stop,
+}
+
+/// Where a body with no END marker ends when it is written as quoted pieces: Python or JS
+/// string concatenation (`"…\n"` per line, `+` between them) or a JSON array of lines
+/// (`["-----BEGIN …", "…", "…"]`). Each piece is base64 only, closed by its quote (or an
+/// escaped line end), [`MIN_BODY_LINE`] characters or more but the last; the first other
+/// text ends it. `None` without a quote or with fewer than [`MIN_BODY`] base64 characters,
+/// so a quoted BEGIN marker named in prose gives no block.
+fn quoted_body(body: &str) -> Option<usize> {
+    let s = body.as_bytes();
+    let (mut i, mut b64, mut end, mut quoted) = (0, 0, 0, false);
+    loop {
+        // Between pieces: quotes, commas, `+`, blanks, line ends and escaped line ends.
+        loop {
+            match s.get(i) {
+                Some(b'\\') if matches!(s.get(i + 1), Some(b'n' | b'r')) => i += 2,
+                Some(&c) if c.is_ascii_whitespace() || b",+".contains(&c) => i += 1,
+                Some(b'"' | b'\'') => {
+                    quoted = true;
+                    i += 1;
+                }
+                _ => break,
+            }
+        }
+        let run = s[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+            .count();
+        let closed = matches!(s.get(i + run), Some(b'"' | b'\'' | b'\\'));
+        let word = run > 0 && s[i..i + run].iter().all(u8::is_ascii_lowercase);
+        if !quoted || run == 0 || !closed || run < MIN_BODY_LINE && word {
+            break;
+        }
+        b64 += s[i..i + run].iter().filter(|&&c| c != b'=').count();
+        end = i + run;
+        i = end;
+        if run < MIN_BODY_LINE {
+            break;
+        }
+    }
+    (b64 >= MIN_BODY).then_some(end)
 }
 
 /// Where a body with no END marker ends, or `None` when it holds fewer than [`MIN_BODY`]

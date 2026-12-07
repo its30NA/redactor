@@ -958,6 +958,36 @@ fn truncated_pem_stops_at_the_next_prose_line() {
     }
 }
 
+/// A key cut off before its END marker and written as quoted pieces (Python string
+/// concatenation, a JSON array of lines) is covered to its last piece at every level; the
+/// code after it stays. A quoted BEGIN marker named in prose is no key.
+#[test]
+fn truncated_pem_in_quoted_pieces_is_covered() {
+    let mut g = Gen::named("pem truncated in quoted pieces");
+    let (a, b, c) = (g.from(B64, 64), g.from(B64, 64), g.from(B64, 64));
+    for (text, want) in [
+        (
+            format!("key = (\"-----BEGIN RSA PRIVATE KEY-----\\n\"\n       \"{a}\\n\"\n       \"{b}\\n\"\n       \"{c}\\n\"\n)\nprint(key)\n"),
+            "key = (\"[REDACTED: Private Key]\\n\"\n)\nprint(key)\n".to_string(),
+        ),
+        (
+            format!("[\"-----BEGIN RSA PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}\"]\n"),
+            "[\"[REDACTED: Private Key]\"]\n".to_string(),
+        ),
+        (
+            format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{b}\\n\";\nuse(key);\n"),
+            "const key = \"[REDACTED: Private Key]\\n\";\nuse(key);\n".to_string(),
+        ),
+    ] {
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced, Sensitivity::Paranoid] {
+            let out = private_key_output(&text, s);
+            assert_eq!(out, want, "{s:?} {text:?}");
+        }
+    }
+    let prose = "The header \"-----BEGIN RSA PRIVATE KEY-----\" is the old format, and \"-----BEGIN PRIVATE KEY-----\" the new one.\n";
+    assert_eq!(private_key_output(prose, Sensitivity::Paranoid), prose);
+}
+
 /// A JSON or C escape (`\n`, `\t`) or an ANSI colour code glued before a token is a
 /// boundary, not a word character; `\\n` (an escaped backslash, then `n`) is not.
 #[test]
