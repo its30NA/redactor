@@ -58,7 +58,9 @@ impl Detector for ContextDetector {
         for_each_event(text, |ev| match ev {
             Event::Key(key) => {
                 if let Some(p) = pair(text, &key) {
-                    if let Some(f) = judge_pair(text, &key, &p) {
+                    let first =
+                        || first_word(text, &key, &p).and_then(|w| judge_pair(text, &key, &w));
+                    if let Some(f) = judge_pair(text, &key, &p).or_else(first) {
                         found.push(f);
                     } else if p.value.is_none() && key.class.strength == Strength::Strong {
                         return Some(p.scanned.max(beyond_line(text, &key, &p, &mut found)));
@@ -483,6 +485,31 @@ fn judge_pair(text: &str, key: &Key, p: &RawPair) -> Option<Found> {
         return Some(found(0.45, R_STRONG_PLAIN, ident_check));
     }
     Some(found(0.75, R_STRONG_PLAIN, ident_check))
+}
+
+/// `Password: Xk9#mQ2vL7pR for the vpn`: an unquoted value whose line goes on in words
+/// (`for the vpn`, `(expires in 30 days)`, `, the new one`) reads as a sentence as a whole.
+/// Its first word, cut at the first blank and a trailing `,` or `;`, is the value to judge
+/// when it is shaped like a password or a random token and the words after it read as prose.
+/// A placeholder (`<your pre-shared key>`) is no value, nor is its first word; a name in
+/// capitals with digits (`SHA-256 hashed with bcrypt`, `RS256`) is an algorithm, not a
+/// password, unless it is random.
+fn first_word(text: &str, key: &Key, p: &RawPair) -> Option<RawPair> {
+    let r = p.value.clone().filter(|_| !p.quoted)?;
+    let v = &text[r.clone()];
+    let cut = v.find(char::is_whitespace)?;
+    let w = v[..cut].trim_end_matches([',', ';']);
+    let ok = !w.is_empty()
+        && !w.starts_with(['<', '{'])
+        && !unbalanced(w)
+        && !never_a_value(v, key.class.label)
+        && !bracketed_name(v)
+        && (value_score(w) >= 0.5 || looks_like_password(w) && w.chars().any(char::is_lowercase))
+        && prose_like(&v[cut..]);
+    ok.then(|| RawPair {
+        value: Some(r.start..r.start + w.len()),
+        ..p.clone()
+    })
 }
 
 /// The default of `${NAME:-v}`, `${NAME-v}`, `${NAME:=v}` or `${NAME=v}`, as a range of `v`
@@ -2434,6 +2461,50 @@ mod tests {
 
     const BALANCED_PARANOID: [crate::Sensitivity; 2] =
         [crate::Sensitivity::Balanced, crate::Sensitivity::Paranoid];
+
+    /// `Password: <value> for the vpn`: words after an unquoted value make the whole rest of
+    /// the line read as a sentence; the first word is still judged as the value, and only it
+    /// is replaced. Values are fake.
+    #[test]
+    fn password_before_trailing_words_is_redacted() {
+        for (line, value) in [
+            ("Password: Xk9#mQ2vL7pR for the vpn", "Xk9#mQ2vL7pR"),
+            (
+                "Password: Xk9#mQ2vL7pR (expires in 30 days)",
+                "Xk9#mQ2vL7pR",
+            ),
+            ("Password: Xk9#mQ2vL7pR, the new one", "Xk9#mQ2vL7pR"),
+            ("pass: Xk9#mQ2vL7pR for prod", "Xk9#mQ2vL7pR"),
+            (
+                "password=Juniper-Coast-55 is the new one",
+                "Juniper-Coast-55",
+            ),
+            ("password=Juniper-Coast-55 token", "Juniper-Coast-55"),
+        ] {
+            let at = line.find(value).unwrap();
+            let (before, after) = (&line[..at], &line[at + value.len()..]);
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(
+                    !out.contains(value) && out.starts_with(before) && out.ends_with(after),
+                    "{line:?} at {s:?}: {out:?}"
+                );
+            }
+        }
+        // Words that are no value stay, whatever follows them.
+        for line in [
+            "password: required for the vpn",
+            "password: same as before",
+            "Passwort: siehe E-Mail",
+            "token: see the wiki",
+            "password: changed yesterday by the admin",
+            "api_key = get_api_key(user, scope)",
+            "psk: <your pre-shared key> for the office",
+            "Password: SHA-256 hashed with bcrypt",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+    }
 
     /// A call with keyword or several arguments is code, not a literal password: Django and
     /// Flask auth code stays intact. `Summer(2024)` is still a password.
