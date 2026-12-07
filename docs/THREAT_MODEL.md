@@ -154,6 +154,10 @@ timeout while you are reading. The timer runs only while the app holds text or r
 - **Short values glued to other text.** A found value of 6 to 11 characters is redacted elsewhere only
   where it stands alone: a copy with a letter or digit right before or after it (`hostKx9mPq2vLz`,
   `Kx9mPq2vLz1`) is left. Values of 12 or more characters are found anywhere.
+- **Random strings glued to an accented, Greek or Cyrillic letter.** A random-looking string with no
+  name before it is read as part of a word when a letter such as `ü`, `é`, `λ` or `ж` touches it with no
+  space (`Kundenübersicht/Abrechnungsdaten2024`), so it is not redacted. With a name (`Passwort: …`) or
+  after Chinese, Japanese, Korean or Thai text it is.
 - **Remembered secrets inside short hex.** A remembered secret is not searched for in hex that is shorter
   than 32 digits or that does not decode to text. Its base64 copies are found.
 - **Memory on crafted input.** Memory grows by about 1 KB per finding (8 MiB of `password=` lines, 349,464

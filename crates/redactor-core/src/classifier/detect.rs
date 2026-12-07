@@ -160,6 +160,14 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     if e < bytes.len() && (matches!(bytes[e], b'@' | b'(') || bytes[e] == b'.' && alnum_at(e + 1)) {
         return None;
     }
+    // Glued to a letter of a script that spaces its words: the run is the ASCII part of a
+    // word (`Kundenübersicht`, `Zugänge`). Chinese, Japanese, Korean and Thai do not space
+    // their words, so a run after their letters is judged.
+    if text[..s].chars().next_back().is_some_and(spaced_letter)
+        || text[e..].chars().next().is_some_and(spaced_letter)
+    {
+        return None;
+    }
     let tok = &text[s..e.min(s + MAX_RUN)];
     let lower = tok.to_ascii_lowercase();
     if ["sha1-", "sha256-", "sha384-", "sha512-", "md5-"]
@@ -213,6 +221,12 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     } else {
         None
     }
+}
+
+/// A non-ASCII letter of a script that puts spaces between its words: Latin with accents
+/// (Latin-1, Latin Extended, Vietnamese), Greek and Cyrillic.
+fn spaced_letter(c: char) -> bool {
+    !c.is_ascii() && c.is_alphabetic() && (c < '\u{0530}' || ('\u{1E00}'..='\u{1FFF}').contains(&c))
 }
 
 /// The names to judge on their own when the run `[s, e)` is a file path: one with at least
@@ -539,5 +553,36 @@ mod tests {
         }
         let bare = format!("token {key}");
         assert!(!found(&bare).is_empty(), "{bare}");
+    }
+
+    /// The ASCII part of a word with an umlaut or an accent (`Kundenübersicht`) is part of
+    /// that word, not a random string on its own; so is a run glued to a Greek or Cyrillic
+    /// letter.
+    #[test]
+    fn token_glued_to_non_ascii_letter_is_not_judged() {
+        for t in [
+            "Datei: Projekte/Kundenübersicht/Abrechnungsdaten2024/Übergabeprotokoll.pdf",
+            "„Infrastruktur/Zugänge“",
+            "Chemin : Comptabilité/FacturesFournisseurs2024/Relevés.pdf",
+            "Tệp: DuAn/BaoCaoThang10Nam2024/KhachHangMoiQ3tổng.xlsx",
+            "Файл: Отчёты/SalesReport2024Q3byRegionитоги.csv",
+        ] {
+            assert!(found(t).is_empty(), "{t}: {:?}", found(t));
+        }
+    }
+
+    /// Chinese, Japanese, Korean and Thai write words without spaces: a random string right
+    /// after their letters is still one.
+    #[test]
+    fn random_string_after_cjk_is_still_flagged() {
+        let key = "Zq81mXv0pLr3TfK9wQe2Lm";
+        for t in [
+            format!("密码是{key}"),
+            format!("パスワードは{key}です"),
+            format!("비밀번호는{key}입니다"),
+            format!("รหัสผ่าน{key}ครับ"),
+        ] {
+            assert_eq!(found(&t), [key], "{t}");
+        }
     }
 }
