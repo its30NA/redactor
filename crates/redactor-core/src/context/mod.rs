@@ -1368,7 +1368,9 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
         let open_end = v.ends_with(['(', '[']);
         // In a literal a call takes code arguments: none, a string, a name or `$x`
         // (`getpass()`, `ENV['X']`, `os.getenv(KEY)`), or an index after a code name
-        // (`sys.argv[1]`); `Summer(2024)` and `Hunter[9]Zed[2]` are passwords.
+        // (`sys.argv[1]`); `Summer(2024)` and `Hunter[9]Zed[2]` are passwords. After a code
+        // name, keyword or several arguments are code too (`create(user=user)`,
+        // `dumps(user_id, salt=SALT)`, `PasswordField(max_length=128)`).
         let after = if opener { &v[i + 1..] } else { "" };
         let args = after.strip_suffix([')', ']']).unwrap_or(after);
         let code_args = args.is_empty()
@@ -1378,13 +1380,34 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
             || args.bytes().all(|b| b.is_ascii_digit())
                 && (head.contains(['.', '_'])
                     || head.starts_with(|c: char| c.is_ascii_lowercase())
-                    || !head.bytes().any(|b| b.is_ascii_lowercase()));
+                    || !head.bytes().any(|b| b.is_ascii_lowercase()))
+            || v[i..].starts_with('(')
+                && args.contains([',', '='])
+                && code_name(head)
+                && call_args(args);
         let literal_call = if open_end { code_name(head) } else { code_args };
         if opener && closes && head_ok && (!literal || literal_call) {
             return true;
         }
     }
     false
+}
+
+/// `user_id, salt=SALT`, `max_length=128`: call arguments, each a name, a member path or a
+/// number, bare or after `name=`.
+fn call_args(args: &str) -> bool {
+    args.split(',').all(|a| {
+        let v = match a.split_once('=') {
+            Some((k, v)) if is_identifier(k.trim()) => v.trim(),
+            Some(_) => return false,
+            None => a.trim(),
+        };
+        let n = v.strip_prefix('-').unwrap_or(v);
+        is_identifier(v)
+            || member_path(v).is_some()
+            || n.starts_with(|c: char| c.is_ascii_digit())
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    })
 }
 
 /// A name as code writes it: `getpass`, `get_pw`, `os.getenv`, `$pw`, `ENV`. A capitalized
@@ -2391,6 +2414,49 @@ mod tests {
                     body.push_str(&"a".repeat(len % run.len()));
                     check(&body, &format!("{prefix:?} {run:?} {len} bytes"));
                 }
+            }
+        }
+    }
+
+    /// The engine's output for `text` at `s`.
+    fn scrubbed(text: &str, s: crate::Sensitivity) -> String {
+        crate::Engine::new(crate::EngineConfig::default())
+            .unwrap()
+            .scan(
+                text,
+                &crate::ScanRequest {
+                    sensitivity: Some(s),
+                    ..crate::ScanRequest::default()
+                },
+            )
+            .output
+    }
+
+    const BALANCED_PARANOID: [crate::Sensitivity; 2] =
+        [crate::Sensitivity::Balanced, crate::Sensitivity::Paranoid];
+
+    /// A call with keyword or several arguments is code, not a literal password: Django and
+    /// Flask auth code stays intact. `Summer(2024)` is still a password.
+    #[test]
+    fn python_calls_with_keyword_or_several_args_are_code() {
+        for line in [
+            "token = Token.objects.create(user=user)",
+            "token = make_token(user_id=1)",
+            "token = serializer.dumps(user_id, salt=SALT)",
+            "secret = generate_secret(length=32)",
+            "api_key = get_api_key(user, scope)",
+            "password = hash_password(raw, salt=salt)",
+            "password = PasswordField(max_length=128)",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+        for (line, value) in [
+            ("password = Summer(2024)", "Summer(2024)"),
+            ("password = Hunter[9]Zed[2]", "Hunter[9]Zed[2]"),
+        ] {
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(value), "{line:?} at {s:?}: {out:?}");
             }
         }
     }
