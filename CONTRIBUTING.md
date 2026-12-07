@@ -149,7 +149,7 @@ tools/ci/desktop-container.sh env REDACTOR_WAYLAND_COMPOSITOR=kwin WAYLAND_TEST_
   tools/ci/wayland-tests.sh
 ```
 
-CI sets `WAYLAND_TESTS_EXPECT` to 42 on sway (19 in `wayland_clipboard`, 12 in `wayland_focused`, 10 in
+CI sets `WAYLAND_TESTS_EXPECT` to 43 on sway (19 in `wayland_clipboard`, 12 in `wayland_focused`, 11 in
 `wayland_portal` and 1 in `wayland_webview`; `no_portal_means_command_mode` runs in its own pass) and to 19
 on KWin, the number of tests that must pass. Change a count there when you add or remove a test;
 `cargo test -p redactor-app --test <binary> -- --list --ignored` lists them.

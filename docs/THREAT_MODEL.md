@@ -128,7 +128,7 @@ touch Win+V history at all.
 **A hotkey that does nothing.** A key that could not be set at start (another app holds it, the desktop
 refused it), or that the desktop dropped later, would leave a press without a scrub, and the raw text
 would be pasted. The window says so ("Hotkey not active", "Hotkey stopped working") and Settings shows
-the key as not active until another one works.
+the key as not active until a key works again: another one, or the same key set again in Settings.
 
 **Time limits.** Remembered secrets are zeroed, and both text panes are cleared, when you quit, lock
 the screen, put the computer to sleep, or leave the app idle past the timeout (10 minutes by default,

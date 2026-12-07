@@ -125,7 +125,8 @@ uses your current sensitivity and PII settings. The tray's **Scrub clipboard** a
 You can change the key in Settings (use at least two modifier keys; a few combinations are reserved). If
 another program already holds the new key, Redactor keeps the old one and says so. If no key could be set
 (another program held it when Redactor started, or the old key could not come back), the window says
-"Hotkey not active" and Settings shows "Not active: pick another key." under the key.
+"Hotkey not active" and Settings shows "Not active: pick another key." under the key. Setting the same key
+again tries it once more, for example after the other program let it go.
 
 Starting `Redactor.exe --scrub-clipboard` does the same as the hotkey: it asks the running Redactor to
 scrub, or starts Redactor, which scrubs at once and shows the result once its window is up.
