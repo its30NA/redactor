@@ -114,6 +114,24 @@ test.describe('shortcuts', () => {
     expect(await page.getByTestId('input-count').textContent()).toBe('0 chars');
   });
 
+  // A row picked with the arrows belongs to the old list: typing starts again at the best match.
+  test('palette_typing_resets_the_highlighted_row', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.keyboard.press('Control+k');
+    const palette = page.getByTestId('palette');
+    await expect(palette).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(palette.getByRole('option').nth(1)).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.type('scrub');
+    await expect(palette.getByRole('option')).toHaveText(['Scrub the clipboard now', /Paste and scrub/]);
+    await expect(palette.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Enter');
+    await expect(palette).toBeHidden();
+    await expect.poll(async () => (await called(page, 'scrub_clipboard')).length).toBe(1);
+    expect(await called(page, 'read_clipboard')).toEqual([]);
+    expect(await page.getByTestId('input-count').textContent()).toBe('0 chars');
+  });
+
   test('the_palette_scrubs_the_clipboard_while_a_sheet_is_open', async ({ page, problems: _ }) => {
     await openApp(page);
     await page.getByTestId('settings-open').click();

@@ -45,6 +45,10 @@
     if (active >= shown.length) active = Math.max(0, shown.length - 1);
   });
 
+  // Typing makes a new list: it starts at its best match, so Enter never runs the row the arrows
+  // picked in the old one.
+  const oninput = () => (active = 0);
+
   function move(delta: number) {
     if (!shown.length) return;
     active = (active + delta + shown.length) % shown.length;
@@ -84,6 +88,7 @@
     <input
       type="text"
       bind:value={query}
+      {oninput}
       {onkeydown}
       placeholder="Type a command…"
       role="combobox"
