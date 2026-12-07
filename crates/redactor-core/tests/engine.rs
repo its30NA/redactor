@@ -654,3 +654,91 @@ fn value_glued_onto_a_placeholder_is_checked() {
     let out = e.scan(clean, &ScanRequest::default());
     assert_eq!(out.output, clean, "{:?}", out.findings);
 }
+
+/// Placeholders already in the input (text scrubbed before, then extended and scrubbed
+/// again) keep their numbers to themselves: a new value of the same label counts on from the
+/// highest number there, and gets a number even when it is the only new one. An unnumbered
+/// placeholder counts as `#1`. Two different values never share a placeholder.
+#[test]
+fn rescan_does_not_reuse_existing_placeholders() {
+    use redactor_core::PlaceholderStyle;
+    let cases = [
+        (
+            redactor_core::DEFAULT_TEMPLATE,
+            PlaceholderStyle::Labeled,
+            "old: a=[REDACTED: Password #1] b=[REDACTED: Password #2]\n\
+             new: password=Juniper-Coast-55\n\
+             other password=Maple-River-99x\n\
+             again Juniper-Coast-55\n",
+            "old: a=[REDACTED: Password #1] b=[REDACTED: Password #2]\n\
+             new: password=[REDACTED: Password #3]\n\
+             other password=[REDACTED: Password #4]\n\
+             again [REDACTED: Password #3]\n",
+        ),
+        (
+            redactor_core::DEFAULT_TEMPLATE,
+            PlaceholderStyle::Labeled,
+            "a=[REDACTED: Password #1]\npassword=Juniper-Coast-55\n",
+            "a=[REDACTED: Password #1]\npassword=[REDACTED: Password #2]\n",
+        ),
+        (
+            redactor_core::DEFAULT_TEMPLATE,
+            PlaceholderStyle::Labeled,
+            "old [REDACTED: Password] new password: Juniper-Coast-55 is set\n",
+            "old [REDACTED: Password] new password: [REDACTED: Password #2] is set\n",
+        ),
+        (
+            redactor_core::DEFAULT_TEMPLATE,
+            PlaceholderStyle::Generic,
+            "old [REDACTED: Secret #4]\npassword=Juniper-Coast-55\n",
+            "old [REDACTED: Secret #4]\npassword=[REDACTED: Secret #5]\n",
+        ),
+        (
+            "<{label}{suffix}>",
+            PlaceholderStyle::Labeled,
+            "old <Password #1>\npassword=Juniper-Coast-55\n",
+            "old <Password #1>\npassword=<Password #2>\n",
+        ),
+        (
+            "[{label}|{label}{suffix}]",
+            PlaceholderStyle::Labeled,
+            "old [Password|Password #1]\npassword=Juniper-Coast-55\n",
+            "old [Password|Password #1]\npassword=[Password|Password #2]\n",
+        ),
+        (
+            "[HIDDEN{suffix}]",
+            PlaceholderStyle::Labeled,
+            "old [HIDDEN #1]\napi_token=Juniper-Coast-55\n",
+            "old [HIDDEN #1]\napi_token=[HIDDEN #2]\n",
+        ),
+        // Counting on from nine digits would give ten, which no longer read as a placeholder.
+        (
+            redactor_core::DEFAULT_TEMPLATE,
+            PlaceholderStyle::Labeled,
+            "old [REDACTED: Password #999999999]\npassword=Juniper-Coast-55\n",
+            "old [REDACTED: Password #999999999]\npassword=[REDACTED: Password]\n",
+        ),
+    ];
+    for (template, style, text, want) in cases {
+        let engine = Engine::new(EngineConfig {
+            template: template.into(),
+            placeholder: style,
+            ..EngineConfig::default()
+        })
+        .unwrap();
+        let out = engine.scan(text, &ScanRequest::default());
+        assert_eq!(out.output, want, "{template} {style:?}: {:?}", out.findings);
+        let again = engine.scan(&out.output, &ScanRequest::default());
+        assert_eq!(again.output, out.output, "{:?}", again.findings);
+    }
+    // A watchlist label the engine only learns at scan time holds its numbers too.
+    let engine = engine().with_matcher(Arc::new(Labeled("Plum-tree47", "Vault-Key-2024x")));
+    let out = engine.scan(
+        "old [REDACTED: Vault-Key-2024x] new Plum-tree47\n",
+        &ScanRequest::default(),
+    );
+    assert_eq!(
+        out.output,
+        "old [REDACTED: Vault-Key-2024x] new [REDACTED: Vault-Key-2024x #2]\n"
+    );
+}

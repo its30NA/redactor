@@ -20,7 +20,7 @@ use crate::finding::{
 use crate::guard::{is_placeholder, is_placeholder_at};
 use crate::normalize::{normalize_value, HiddenCounts, Shadow};
 use crate::occurrences::Occurrences;
-use crate::placeholder::{PlaceholderPolicy, GENERIC_LABEL};
+use crate::placeholder::{PlaceholderPolicy, Reserved, GENERIC_LABEL};
 use crate::propagate::{propagate, Copies, Rep, Seed, ValueCopy, BOUNDARY_BELOW, MIN_CHARS};
 use crate::redact::{apply, Redaction, Resolved};
 use crate::resolve::{outranks, resolve};
@@ -232,8 +232,10 @@ impl Engine {
         let mut raw = first.cands;
         let mut aliases: Aliases = first.aliases.into_iter().collect();
 
-        // 7.-8. Resolve and redact.
-        let mut rendered = self.render(text, raw.clone(), req.keep, &aliases);
+        // 7.-8. Resolve and redact. New placeholders count on from the numbers the ones
+        // already in the input hold.
+        let reserved = self.reserved(text);
+        let mut rendered = self.render(text, raw.clone(), req.keep, &aliases, &reserved);
 
         // 9. Verify: rescan the output until it comes back clean. Whatever the rescan finds
         // is mapped back to the input and redacted with the rest.
@@ -256,7 +258,7 @@ impl Engine {
             let capped = rounds == self.verify_cap;
             rounds += 1;
             raw.extend(new);
-            rendered = self.render(text, raw.clone(), req.keep, &aliases);
+            rendered = self.render(text, raw.clone(), req.keep, &aliases, &reserved);
             if capped {
                 verified = false;
                 break;
@@ -404,6 +406,7 @@ impl Engine {
         raw: Vec<Candidate>,
         keep: &[ValueKey],
         aliases: &Aliases,
+        reserved: &Reserved,
     ) -> Rendered {
         let key_of = |c: &Candidate| match aliases.get(&(c.start, c.end)) {
             Some(k) => *k,
@@ -457,7 +460,13 @@ impl Engine {
                 finding: i,
             })
             .collect();
-        let mut redaction = apply(text, &to_redact, &self.policy, self.config.strip_invisible);
+        let mut redaction = apply(
+            text,
+            &to_redact,
+            &self.policy,
+            reserved,
+            self.config.strip_invisible,
+        );
         let mut placeholders: Vec<String> = vec![String::new(); spans.len()];
         for (r, p) in to_redact.iter().zip(redaction.placeholders.drain(..)) {
             placeholders[r.finding] = p;
@@ -524,19 +533,11 @@ impl Engine {
     /// `known` ranges: sorted, merged.
     fn protected(&self, text: &str, known: &[(usize, usize)]) -> Vec<(usize, usize)> {
         let mut v: Vec<(usize, usize)> = known.to_vec();
-        for re in &self.placeholder_res {
-            v.extend(re.find_iter(text).map(|m| (m.start(), m.end())));
-        }
-        // The matcher's labels change at run time (a watchlist), so they are compiled per scan.
-        let extra: Vec<String> = self
-            .matcher
-            .as_ref()
-            .map(|m| m.labels())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|l| !self.labels.contains(l))
-            .collect();
-        for re in placeholder_regexes(&self.config.template, &extra) {
+        for re in self
+            .placeholder_res
+            .iter()
+            .chain(&self.matcher_placeholder_res())
+        {
             v.extend(re.find_iter(text).map(|m| (m.start(), m.end())));
         }
         if v.is_empty() {
@@ -551,6 +552,38 @@ impl Engine {
             }
         }
         merged
+    }
+
+    /// Regexes for placeholders with a matcher label the engine does not know already. The
+    /// matcher's labels change at run time (a watchlist), so they are compiled per scan.
+    fn matcher_placeholder_res(&self) -> Vec<Regex> {
+        let extra: Vec<String> = self
+            .matcher
+            .as_ref()
+            .map(|m| m.labels())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|l| !self.labels.contains(l))
+            .collect();
+        placeholder_regexes(&self.config.template, &extra)
+    }
+
+    /// The numbers the placeholders already in `text` hold, per label (see [`Reserved`]).
+    /// Placeholders of the default template count too when another one is configured: a
+    /// `[REDACTED: Password #1]` and a new `<Password #1>` would read as one value.
+    fn reserved(&self, text: &str) -> Reserved {
+        let mut reserved = Reserved::default();
+        for re in self
+            .placeholder_res
+            .iter()
+            .chain(&self.matcher_placeholder_res())
+        {
+            for c in re.captures_iter(text) {
+                let n = c.name("n").and_then(|m| m.as_str().parse().ok());
+                reserved.take(c.name("label").map(|m| m.as_str()), n);
+            }
+        }
+        reserved
     }
 
     /// Text glued right after a placeholder (`secret = [REDACTED: Password #1]Juniper-Coast-55`)
@@ -908,7 +941,8 @@ fn placeholder_regexes(template: &str, labels: &[String]) -> Vec<Regex> {
 /// A regex for the placeholders `template` renders with one of `labels` (optionally
 /// `Encoded `-prefixed), or `None` when the template has too little literal text to tell a
 /// placeholder from ordinary words, or there are no labels. Text merely framed like the
-/// template (`"Winter-Maple-2024!"` for `"{label}"`) is not a placeholder.
+/// template (`"Winter-Maple-2024!"` for `"{label}"`) is not a placeholder. The first
+/// `{label}` is captured as `label`, the number of the first `{suffix}` as `n`.
 fn placeholder_regex(template: &str, labels: &[String]) -> Option<Regex> {
     const LABEL: &str = "{label}";
     const SUFFIX: &str = "{suffix}";
@@ -931,6 +965,7 @@ fn placeholder_regex(template: &str, labels: &[String]) -> Option<Regex> {
     let label_re = format!("(?:{}){{0,1}}(?:{alternation})", regex::escape(ENCODED));
     let mut re = String::new();
     let mut literal = 0usize;
+    let (mut label_named, mut suffix_named) = (false, false);
     let mut rest = template;
     loop {
         let label = rest.find(LABEL);
@@ -950,10 +985,20 @@ fn placeholder_regex(template: &str, labels: &[String]) -> Option<Regex> {
         literal += rest[..i].chars().filter(|c| !c.is_whitespace()).count();
         if is_label {
             rest = &rest[i + LABEL.len()..];
-            re.push_str(&label_re);
+            if label_named {
+                re.push_str(&label_re);
+            } else {
+                label_named = true;
+                re.push_str(&format!("(?P<label>{label_re})"));
+            }
         } else {
             rest = &rest[i + SUFFIX.len()..];
-            re.push_str("(?: #[0-9]{1,9})?");
+            if suffix_named {
+                re.push_str("(?: #[0-9]{1,9})?");
+            } else {
+                suffix_named = true;
+                re.push_str("(?: #(?P<n>[0-9]{1,9}))?");
+            }
         }
     }
     if literal < 2 {

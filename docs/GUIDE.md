@@ -44,7 +44,10 @@ Press **Copy safe text** (`Ctrl+Shift+C`) to put the output on the clipboard, or
 file. Both only ever use the safe output.
 
 Placeholders read `[REDACTED: Password]`. When a label has more than one distinct value, they are numbered
-(`#1`, `#2`) and the same value always gets the same number. One value always carries one label: if it
+(`#1`, `#2`) and the same value always gets the same number. Placeholders already in the text (text
+scrubbed before, then extended) stay as they are, and new values count on after them: next to
+`[REDACTED: Password #2]` a new password reads `[REDACTED: Password #3]`, so two different values never
+share a placeholder. One value always carries one label: if it
 is a password in a URL and again in a log line, both places read `[REDACTED: Password in URL]`. Copies of
 a found value in base64, hex, percent-encoding or JSON escapes get the same placeholder. In Settings, **Placeholders** can switch to
 **Generic** if you do not want the labels to show what kind of secret was there.

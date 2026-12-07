@@ -2,7 +2,7 @@
 
 use crate::finding::{OutputSpan, ValueKey};
 use crate::normalize::kept_runs;
-use crate::placeholder::PlaceholderPolicy;
+use crate::placeholder::{PlaceholderPolicy, Reserved};
 
 /// A non-overlapping span of the ORIGINAL text that gets replaced.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,16 +65,18 @@ impl Redaction {
     }
 }
 
-/// Replaces every span (sorted by start, non-overlapping) with its placeholder. Hidden
-/// characters outside the spans are stripped when `strip_invisible` is set.
+/// Replaces every span (sorted by start, non-overlapping) with its placeholder, numbered after
+/// the numbers `reserved` by placeholders already in `text`. Hidden characters outside the
+/// spans are stripped when `strip_invisible` is set.
 pub fn apply(
     text: &str,
     spans: &[Resolved<'_>],
     policy: &PlaceholderPolicy,
+    reserved: &Reserved,
     strip_invisible: bool,
 ) -> Redaction {
     let items: Vec<(&str, ValueKey)> = spans.iter().map(|s| (s.label, s.value_key)).collect();
-    let placeholders = policy.number(&items);
+    let placeholders = policy.number(&items, reserved);
     let mut output = String::with_capacity(text.len());
     let mut out_spans = Vec::with_capacity(spans.len());
     let mut pieces: Vec<Piece> = Vec::with_capacity(2 * spans.len() + 1);
@@ -146,7 +148,13 @@ mod tests {
             span(12, 19, "Password", 2, 1),
             span(22, 29, "Password", 1, 2),
         ];
-        let r = apply(text, &spans, &PlaceholderPolicy::default(), true);
+        let r = apply(
+            text,
+            &spans,
+            &PlaceholderPolicy::default(),
+            &Reserved::default(),
+            true,
+        );
         assert_eq!(
             r.output,
             "a=[REDACTED: Password #1] b=[REDACTED: Password #2] c=[REDACTED: Password #1]"
@@ -163,9 +171,21 @@ mod tests {
         let text = "👨\u{200D}👩\u{200D}👧 key=TOPSECRET\u{E0041}\u{200B}!";
         let start = text.find("TOPSECRET").unwrap();
         let spans = [span(start, start + 9, "Password", 1, 0)];
-        let r = apply(text, &spans, &PlaceholderPolicy::default(), true);
+        let r = apply(
+            text,
+            &spans,
+            &PlaceholderPolicy::default(),
+            &Reserved::default(),
+            true,
+        );
         assert_eq!(r.output, "👨\u{200D}👩\u{200D}👧 key=[REDACTED: Password]!");
-        let kept = apply(text, &spans, &PlaceholderPolicy::default(), false);
+        let kept = apply(
+            text,
+            &spans,
+            &PlaceholderPolicy::default(),
+            &Reserved::default(),
+            false,
+        );
         assert!(kept.output.contains('\u{E0041}'));
     }
 }
