@@ -470,6 +470,11 @@ fn build_key<'t>(
         let n1 = word_after(text, ke);
         let n2 = n1.and_then(|(_, b)| word_after(text, b));
         for nb in [p1, n1].into_iter().flatten() {
+            // `var password = v`, `public token: string = v`: a declaration keyword declares
+            // the key after it; it does not describe it (`password var` still does).
+            if nb.0 < ks && declares(text, nb, ke) {
+                continue;
+            }
             let w = text[nb.0..nb.1].to_lowercase();
             // `password has been reset to v`: after the key, `has` starts a sentence's verb;
             // before it (`has password`) it names a flag.
@@ -553,6 +558,44 @@ fn build_key<'t>(
         upper,
         member,
     })
+}
+
+/// Declaration keywords and modifiers that may stand before a declared name.
+const DECL_WORDS: &[&str] = &[
+    "var",
+    "let",
+    "const",
+    "val",
+    "public",
+    "private",
+    "protected",
+    "internal",
+    "static",
+    "pub",
+    "final",
+    "readonly",
+    "export",
+    "override",
+    "lateinit",
+];
+
+/// `word` is a declaration keyword before the key ending at `ke`, only declaration words
+/// stand before it on its line, and the key is assigned: `var password = v`,
+/// `public password = v`, `var password: String = v`, Go `var password string = v`.
+/// `public password: x` and `the password var` are not declarations.
+fn declares(text: &str, word: (usize, usize), ke: usize) -> bool {
+    let is_decl = |w: &str| DECL_WORDS.contains(&w);
+    if !is_decl(&text[word.0..word.1]) {
+        return false;
+    }
+    let prefix = &text[line_start(text, word.0)..word.0];
+    if !uncommented(prefix).split_whitespace().all(is_decl) {
+        return false;
+    }
+    let rest = &text[skip_blank(text, ke)..];
+    rest.starts_with(":=")
+        || rest.starts_with('=') && !matches!(rest.as_bytes().get(1), Some(b'=' | b'>' | b'~'))
+        || typed_assign(text, ke, true).is_some()
 }
 
 /// One alphabetic word separated from `pos` by a single space (same line).

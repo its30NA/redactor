@@ -1,5 +1,6 @@
-//! Secrets hard-coded in typed declarations: a type annotation between the key and its `=`
-//! (`: string`, `: &str`, `: Optional[str]`).
+//! Secrets hard-coded in declarations: a declaration keyword before the key (`var`,
+//! `public`) and a type annotation between the key and its `=` (`: string`, `: &str`, Go's
+//! `string`).
 //!
 //! Every value here is fake.
 
@@ -64,6 +65,51 @@ fn assert_untouched(text: &str) {
 }
 
 const PW: &str = "Tulip-Harbor-91";
+
+#[test]
+fn var_and_public_declarations_redact_one_word_keys() {
+    for line in [
+        "var password = \"{v}\";",
+        "var pwd = '{v}';",
+        "var token = \"{v}\";",
+        "var secret = \"{v}\";",
+        "var password := \"{v}\"",
+        "public password = \"{v}\";",
+        "  public static password = \"{v}\";",
+        "export var password = \"{v}\";",
+        // Go: the type sits between the name and the `=`.
+        "var password string = \"{v}\"",
+        "\tvar token string = \"{v}\"",
+        // Swift and Kotlin `var` with a type annotation.
+        "var password: String = \"{v}\"",
+        "public password: string = \"{v}\";",
+    ] {
+        assert_redacted(&line.replace("{v}", PW), PW);
+    }
+    // A 32-character value too, not only as a random string at Paranoid.
+    let hex = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6";
+    assert_redacted(&format!("var secret = \"{hex}\";"), hex);
+}
+
+#[test]
+fn var_after_the_key_still_describes_it() {
+    for text in [
+        "the password var is empty",
+        "set the password env var",
+        "password var not set",
+        // A keyword with no `=` after the key declares nothing to redact.
+        "var password",
+        "public password",
+        "var password: String",
+        "public password: string;",
+        // `public`, `pub` and `var` mid-sentence still describe the key.
+        "a public password = no password at all",
+        "the pub key = see below",
+        "pub key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly",
+    ] {
+        assert_untouched(text);
+    }
+}
 
 #[test]
 fn typed_declarations_take_the_value_after_equals() {
