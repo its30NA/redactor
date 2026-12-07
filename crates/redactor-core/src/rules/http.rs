@@ -327,13 +327,17 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
         // `P@ssw0rd#2024@db`: an `@` in a password that goes on past `/`, `?` or `#`. The
         // later `@` ends it when one short segment (no `/`, `?`, `#`, `=`, `&`) leads to it
         // and the host before the break has no port; `host/@scope` and `host/?a=b@c` are
-        // the URL's own.
+        // the URL's own. So is the later `@` when the host before the break is a real one (a
+        // dot or `localhost`: `git.example.com/tools.git@v1.4`, `unpkg.com/react@18`); taking
+        // it would make the value `PW@host/…`, and the password's other copies would stay.
         let ported = |h: &[u8]| {
             h.iter()
                 .rposition(|&c| c == b':')
                 .is_some_and(|i| i + 1 < h.len() && h[i + 1..].iter().all(u8::is_ascii_digit))
         };
-        if special && !ported(&b[at + 1..run]) {
+        let real = |h: &[u8]| h.contains(&b'.') || h.eq_ignore_ascii_case(b"localhost");
+        let before = &b[at + 1..run];
+        if special && !ported(before) && !real(before) {
             let wide = wide();
             let seg = (run + 1..wide)
                 .find(|&i| b"/?#=&".contains(&b[i]))

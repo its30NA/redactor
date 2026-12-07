@@ -428,6 +428,28 @@ fn url_password_with_at_and_hash_slash_or_query() {
             "https://u:Synth3ticPw9@host.example.com:8443/me@example.com\n",
             "Synth3ticPw9",
         ),
+        // A real host (a dot, or `localhost`) before the break keeps its `@`; the `@` in the
+        // path is a version or a package, not part of the password.
+        (
+            "pip install git+https://deploy:Tulip9Harbor@git.example.com/tools.git@v1.4#egg=tools\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "curl https://u:Tulip9Harbor@unpkg.com/react@18\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "https://u:Tulip9Harbor@host.example.com#user@example.com\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "https://u:Tulip9Harbor@a.com/x@b.com/c\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "http://u:Tulip9Harbor@localhost/x@b.example.com/c\n",
+            "Tulip9Harbor",
+        ),
     ] {
         let out = scan(text);
         let got: Vec<&str> = out
@@ -439,6 +461,21 @@ fn url_password_with_at_and_hash_slash_or_query() {
         assert_eq!(got, [pw], "{text:?}");
         let host = &text[text.find(pw).unwrap() + pw.len()..];
         assert!(out.output.ends_with(host), "{text:?}: {}", out.output);
+    }
+}
+
+/// The URL password's other copies in the text are redacted too: the value found in the URL
+/// is the bare password, not the password plus a host and a path.
+#[test]
+fn url_password_copies_are_redacted_when_the_path_holds_an_at() {
+    for text in [
+        "pip install git+https://deploy:Tulip9Harbor@git.example.com/tools.git@v1.4#egg=tools\nretry with Tulip9Harbor\n",
+        "curl https://u:Tulip9Harbor@unpkg.com/react@18\nmysql -h db -u u Tulip9Harbor\n",
+    ] {
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced, Sensitivity::Paranoid] {
+            let out = scan_at(text, s);
+            assert!(!out.output.contains("Tulip9Harbor"), "{s:?} {text:?}: {}", out.output);
+        }
     }
 }
 
