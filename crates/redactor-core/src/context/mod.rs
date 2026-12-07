@@ -515,8 +515,8 @@ fn first_word(text: &str, key: &Key, p: &RawPair) -> Option<RawPair> {
 
 /// A word that names how a secret is made or checked, not the secret: a technical term
 /// (`argon2id`, `OAuth2`), one in parts (`PBKDF2-SHA256`) or at the start (`utf8mb4`,
-/// `Base64Encoded`), a version (`v2.4.1`) or policy words with a number (`MinLength8`,
-/// `minimum12chars`).
+/// `Base64Encoded`), a version (`v2.4.1`) or two or more policy words with a number
+/// (`MinLength8`, `minimum12chars`).
 fn technical_word(w: &str) -> bool {
     let lower = w.to_ascii_lowercase();
     let version = lower.strip_prefix('v').unwrap_or(&lower);
@@ -560,7 +560,8 @@ fn technical_word(w: &str) -> bool {
         }
         prev = Some(c);
     }
-    !runs.is_empty()
+    // Two words or more: one (`Special2024`) may well be a password.
+    runs.len() >= 2
         && w.bytes().any(|b| b.is_ascii_digit())
         && runs
             .iter()
