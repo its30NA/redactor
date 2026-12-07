@@ -327,7 +327,7 @@
   </TitleBar>
 
   <main class="main">
-    <Workspace {info} />
+    <Workspace {info} os={keyOs} />
   </main>
 
   <div class="dock-wrap">
@@ -346,7 +346,7 @@
 
 <Toast />
 
-<SettingsSheet bind:open={settingsOpen} info={settingsInfo} />
+<SettingsSheet bind:open={settingsOpen} info={settingsInfo} os={keyOs} />
 <RememberedSheet bind:open={rememberedOpen} bind:adding={addingSecret} os={keyOs} />
 <CommandPalette bind:open={paletteOpen} {commands} />
 <FirstRun bind:open={firstRunOpen} shield={shieldKnown} os={keyOs} {info} />

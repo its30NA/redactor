@@ -9,7 +9,7 @@
   import Segmented, { type SegmentOption } from './Segmented.svelte';
   import Sheet from './Sheet.svelte';
   import Toggle from './Toggle.svelte';
-  import { hotkeyCaps, hotkeyFrom, hotkeyProblem, keyOsFrom, modifiersOf } from '../lib/keys';
+  import { hotkeyCaps, hotkeyFrom, hotkeyProblem, modifiersOf, type KeyOs } from '../lib/keys';
   import { copyText } from '../lib/api';
   import {
     focusNote,
@@ -33,8 +33,8 @@
   import { workspace } from '../lib/workspace.svelte';
   import type { AppInfo, MotionSetting, Sensitivity, Settings, ThemeSetting } from '../lib/types';
 
-  let { open = $bindable(false), info }: { open: boolean; info: AppInfo | null } = $props();
-  const keyOs = $derived(keyOsFrom(info?.platform ?? ''));
+  // `os`: App's, this OS from the first frame (F19), not only once app_info answers.
+  let { open = $bindable(false), info, os: keyOs }: { open: boolean; info: AppInfo | null; os: KeyOs } = $props();
   const noShield = $derived(shieldNote(info, keyOs));
   const noTray = $derived(trayNote(info));
   // Where app_info does not say (Windows, macOS): the app registers the key, no notes.

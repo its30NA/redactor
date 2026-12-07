@@ -93,6 +93,15 @@ test.describe('macOS', () => {
       timeout: 1_000,
     });
     for (const name of ['Minimize', 'Maximize', 'Close']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+    // The panes and Settings too, not only the Dock (A5 of the scripted Mac run, macOS 26: the
+    // input pane's buttons said Ctrl while app_info was slow).
+    await expect(page.getByRole('button', { name: 'Open a text file (Cmd+O)', exact: true })).toBeVisible({ timeout: 1_000 });
+    await expect(page.getByRole('button', { name: 'Paste (Cmd+V)', exact: true })).toBeVisible({ timeout: 1_000 });
+    await expect(page.getByText('Ctrl', { exact: false })).toHaveCount(0);
+    await page.getByTestId('settings-open').click();
+    const sheet = page.getByRole('dialog', { name: 'Settings' });
+    await expect(sheet).toContainText('Stored on this Mac only. Never any text.', { timeout: 1_000 });
+    await page.keyboard.press('Escape');
     // app_info has not answered yet: the welcome card waits for it.
     await expect(page.getByTestId('first-run')).toHaveCount(0);
     const card = page.getByTestId('first-run');
