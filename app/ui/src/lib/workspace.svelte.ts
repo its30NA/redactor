@@ -23,7 +23,15 @@ import {
   settleFindings,
 } from './editor/findings';
 import { hoverChip, outputExtension, setOutput, settleOutput } from './editor/output';
-import { addRange, mapRanges, minimalChange, removeOverlapping, selectionToManual, type Range } from './editor/positions';
+import {
+  addRange,
+  coversText,
+  mapRanges,
+  minimalChange,
+  removeOverlapping,
+  selectionToManual,
+  type Range,
+} from './editor/positions';
 import { inputExtensions, outputExtensions } from './editor/setup';
 import { EMPTY_GROUPS, freshKeys, groupFindings, type FindingGroup } from './findings';
 import { buildScanRequest, definitelyTooLarge } from './scan-request';
@@ -42,10 +50,12 @@ const MOMENT_MS = 1500;
 const FLASH_MS = 1800;
 
 export interface SelectionInfo extends Range {
-  /** Overlaps a finding that is redacted already. */
+  /** Redacted findings hold all of it but white space: Redact has nothing to add. */
   covered: boolean;
-  /** Value key of a kept finding it overlaps (Redact then means "stop keeping"). */
+  /** Value key of a kept finding it overlaps (Redact then stops keeping it). */
   keptKey: string | null;
+  /** Holds text that neither a redacted finding nor the kept value covers: Redact adds the selection. */
+  uncovered: boolean;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
@@ -281,17 +291,34 @@ class Workspace {
       return;
     }
     const st = view.state.field(findingsField);
-    let covered = false;
+    // A selection may hold a missed secret next to a found one: it counts as redacted only
+    // when findings cover all of it (the engine merges an overlapping selection with them).
+    const redacted: Range[] = [];
+    const kept: (Range & { key: string })[] = [];
     let keptKey: string | null = null;
     for (const f of this.#findingsIn(r.start, r.end)) {
       const cur = currentRange(st, f);
       if (!cur || cur.to <= r.start || cur.from >= r.end) continue;
-      if (f.kept) keptKey = f.valueKey;
-      else covered = true;
+      if (f.kept) {
+        keptKey = f.valueKey;
+        kept.push({ start: cur.from, end: cur.to, key: f.valueKey });
+      } else redacted.push({ start: cur.from, end: cur.to });
     }
+    const covered = coversText(r, redacted, codeAt);
+    // Redact stops keeping that kept value, so it counts as covered for what is left over.
+    const unkept = kept.filter((k) => k.key === keptKey);
+    const uncovered = !covered && !(unkept.length > 0 && coversText(r, [...redacted, ...unkept], codeAt));
     const prev = this.selection;
-    if (prev && prev.start === r.start && prev.end === r.end && prev.covered === covered && prev.keptKey === keptKey) return;
-    this.selection = { ...r, covered, keptKey };
+    if (
+      prev &&
+      prev.start === r.start &&
+      prev.end === r.end &&
+      prev.covered === covered &&
+      prev.keptKey === keptKey &&
+      prev.uncovered === uncovered
+    )
+      return;
+    this.selection = { ...r, covered, keptKey, uncovered };
   }
 
   /** Findings near a range (by their original offsets; callers re-check with currentRange). */
@@ -524,11 +551,13 @@ class Workspace {
     const sel = this.selection;
     const view = this.#input;
     if (!sel || !view) return;
-    if (sel.keptKey) this.redactValue(sel.keptKey);
-    else if (!sel.covered) {
-      this.manual = addRange(this.manual, sel);
-      this.#scheduler.now();
+    if (sel.keptKey) {
+      const keep = new Set(this.keep);
+      keep.delete(sel.keptKey);
+      this.keep = keep;
     }
+    if (sel.uncovered) this.manual = addRange(this.manual, sel);
+    if (sel.keptKey || sel.uncovered) this.#scheduler.now();
     view.dispatch({ selection: { anchor: sel.end } });
     this.selection = null;
   }

@@ -32,8 +32,8 @@ async function scanRequests(page: Page): Promise<ScanRequest[]> {
   return (await mockCalls(page)).filter((c) => c.cmd === 'scan').map((c) => c.args.req as ScanRequest);
 }
 
-/** Drag-select the nth occurrence of `needle` in the Input with the mouse. */
-async function dragSelect(page: Page, needle: string, nth = 0) {
+/** Where the nth occurrence of `needle` sits in the Input (inside one text node). */
+async function textBox(page: Page, needle: string, nth = 0) {
   const box = await page.evaluate(
     ([needle, nth]) => {
       const root = document.querySelector('[data-testid=input-editor] .cm-content');
@@ -54,9 +54,21 @@ async function dragSelect(page: Page, needle: string, nth = 0) {
     [needle, nth] as const,
   );
   if (!box) throw new Error(`"${needle}" not in the Input`);
-  await page.mouse.move(box.left + 1, box.y);
+  return box;
+}
+
+/** Drag-select the nth occurrence of `needle` in the Input with the mouse. */
+async function dragSelect(page: Page, needle: string, nth = 0) {
+  await dragSelectFrom(page, needle, needle, nth);
+}
+
+/** Drag-select from the start of `first` to the end of `last` (on one line, may cross highlights). */
+async function dragSelectFrom(page: Page, first: string, last: string, nth = 0) {
+  const a = await textBox(page, first, nth);
+  const b = await textBox(page, last, nth);
+  await page.mouse.move(a.left + 1, a.y);
   await page.mouse.down();
-  await page.mouse.move(box.right - 1, box.y, { steps: 6 });
+  await page.mouse.move(b.right - 1, b.y, { steps: 6 });
   await page.mouse.up();
 }
 
@@ -145,6 +157,54 @@ test.describe('editor', () => {
     await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(1);
     expect((await scanRequests(page)).at(-1)?.manual).toEqual([{ start, end: start + needle.length }]);
     await expect(bar).toBeHidden();
+  });
+
+  // A selection with a missed secret next to a found one: Redact adds it, the engine merges both.
+  test('partly_covered_selection_can_be_redacted', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await pasteAndWait(page);
+    const key = demoSecrets().awsKeyId;
+    const needle = `id = ${key}`;
+    const start = demoInput().indexOf(needle);
+    // The key is a finding of its own; the words before it are not.
+    await dragSelectFrom(page, 'id = ', key.slice(-6));
+    const redact = page.getByTestId('selection-bar').getByRole('button', { name: 'Redact' });
+    await expect(redact).toBeEnabled();
+    await expect(redact).toHaveText('Redact');
+    await redact.click();
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(1);
+    expect((await scanRequests(page)).at(-1)?.manual).toEqual([{ start, end: start + needle.length }]);
+    await page.getByTestId('copy-safe').click();
+    await expect(page.locator('.toast', { hasText: 'Safe text copied' })).toBeVisible();
+    const copied = String((await mockCalls(page)).filter((c) => c.cmd === 'copy_text').at(-1)?.args.text);
+    expect(copied).toContain('aws_access_key_[REDACTED: Manual]');
+    expect(copied).not.toContain('key_id =');
+  });
+
+  test('redact_over_a_kept_value_stops_keeping_it_and_adds_the_rest', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await pasteAndWait(page);
+    const key = demoSecrets().awsKeyId;
+    const item = page.getByTestId('finding').filter({ hasText: 'AWS Access Key ID' });
+    const valueKey = await item.getAttribute('data-key');
+    await item.getByRole('button', { name: 'Keep' }).click();
+    await expect(page.getByTestId('tier-kept').locator(`[data-key="${valueKey}"]`)).toBeVisible();
+    const needle = `id = ${key}`;
+    const start = demoInput().indexOf(needle);
+    await dragSelectFrom(page, 'id = ', key.slice(-6));
+    await page.getByTestId('selection-bar').getByRole('button', { name: 'Redact' }).click();
+    await expect(output(page).locator('.cm-chip[title="[REDACTED: Manual]"]')).toHaveCount(1);
+    const last = (await scanRequests(page)).at(-1);
+    expect(last?.keep).toEqual([]);
+    expect(last?.manual).toEqual([{ start, end: start + needle.length }]);
+  });
+
+  test('a_selection_inside_a_finding_is_already_redacted', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await pasteAndWait(page);
+    await dragSelect(page, demoSecrets().awsKeyId.slice(2, 12));
+    const redact = page.getByTestId('selection-bar').getByRole('button', { name: 'Redacted' });
+    await expect(redact).toBeDisabled();
   });
 
   test('selection_remember_calls_session_remember', async ({ page, problems: _ }) => {

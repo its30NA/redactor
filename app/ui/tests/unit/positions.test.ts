@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { ChangeSet, EditorState } from '@codemirror/state';
 import {
   addRange,
+  coversText,
   mapRanges,
   mergeRanges,
   minimalChange,
@@ -59,6 +60,35 @@ describe('selectionToManual', () => {
     expect(selectionToManual(emoji + 1, doc.length, at(doc))).toEqual({ start: emoji, end: doc.length });
     // One that ends inside it widens to its end.
     expect(selectionToManual(0, emoji + 1, at(doc))).toEqual({ start: 0, end: emoji + 2 });
+  });
+});
+
+describe('coversText', () => {
+  // 0         1         2         3
+  // 0123456789012345678901234567890123
+  const doc = 'login pw42 then token TOKEN1 done';
+  const token = { start: 22, end: 28 };
+  const covers = (start: number, end: number, ranges: { start: number; end: number }[]) =>
+    coversText({ start, end }, ranges, at(doc));
+
+  test('a selection inside or equal to a finding is covered', () => {
+    expect(covers(23, 26, [token])).toBe(true);
+    expect(covers(22, 28, [token])).toBe(true);
+  });
+
+  test('white space between findings does not count', () => {
+    expect(covers(6, 28, [{ start: 6, end: 15 }, token])).toBe(false); // "token" is text
+    expect(covers(6, 28, [{ start: 6, end: 10 }, { start: 11, end: 21 }, token])).toBe(true);
+  });
+
+  test('text before, between or after the findings is not covered', () => {
+    expect(covers(6, 28, [token])).toBe(false);
+    expect(covers(22, 33, [token])).toBe(false);
+    expect(covers(0, 10, [])).toBe(false);
+  });
+
+  test('overlapping and unsorted findings are merged first', () => {
+    expect(covers(6, 28, [token, { start: 12, end: 23 }, { start: 5, end: 13 }])).toBe(true);
   });
 });
 

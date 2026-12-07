@@ -186,8 +186,11 @@ function scanSmall(req: ScanRequest, known: Known[]): ScanResponse {
   const base = name ? (fixture(`scan-${name}` as FixtureName) as ScanResponse) : passthrough(req.text);
   const findings: Finding[] = base.findings.map((f) => ({ ...f }));
   const free = (start: number, end: number) => !findings.some((f) => f.start < end && start < f.end);
-  const extra = (start: number, end: number, f: Omit<Finding, 'id' | 'start' | 'end' | 'line'>) =>
+  let added = false;
+  const extra = (start: number, end: number, f: Omit<Finding, 'id' | 'start' | 'end' | 'line'>) => {
+    added = true;
     findings.push({ id: -1, start, end, line: lineAt(req.text, start), ...f });
+  };
 
   for (const k of known) {
     for (const at of occurrences(req.text, k.value, k.word)) {
@@ -207,20 +210,47 @@ function scanSmall(req: ScanRequest, known: Known[]): ScanResponse {
     }
   }
   for (const m of req.manual) {
-    if (m.end <= m.start || !free(m.start, m.end)) continue;
+    if (m.end <= m.start) continue;
+    // Like the engine's resolve step: a selection that overlaps findings merges with them into
+    // one span, named by the selection.
+    let start = m.start;
+    let end = m.end;
+    for (let grown = true; grown; ) {
+      grown = false;
+      for (let i = findings.length - 1; i >= 0; i--) {
+        const f = findings[i] as Finding;
+        if (f.start < end && start < f.end) {
+          start = Math.min(start, f.start);
+          end = Math.max(end, f.end);
+          findings.splice(i, 1);
+          grown = true;
+        }
+      }
+    }
     const value = req.text.slice(m.start, m.end);
+    extra(start, end, {
+      kind: 'manual',
+      label: 'Manual',
+      tier: 'certain',
+      confidence: 1,
+      detector: 'manual',
+      reason: 'Selected by you',
+      source: 'manual',
+      valueKey: fakeKey(req.text.slice(start, end)),
+      placeholder: '[REDACTED: Manual]',
+      kept: false,
+    });
     // A value marked once is redacted everywhere: the other occurrences are propagated.
     for (const at of occurrences(req.text, value, false)) {
       if (!free(at, at + value.length)) continue;
-      const own = at === m.start;
       extra(at, at + value.length, {
         kind: 'manual',
         label: 'Manual',
         tier: 'certain',
         confidence: 1,
-        detector: own ? 'manual' : 'propagate',
-        reason: own ? 'Selected by you' : 'Same value as your selection',
-        source: own ? 'manual' : 'propagated',
+        detector: 'propagate',
+        reason: 'Same value as your selection',
+        source: 'propagated',
         valueKey: fakeKey(value),
         placeholder: '[REDACTED: Manual]',
         kept: false,
@@ -228,7 +258,7 @@ function scanSmall(req: ScanRequest, known: Known[]): ScanResponse {
     }
   }
   const keep = new Set(req.keep);
-  if (!keep.size && findings.length === base.findings.length) return base;
+  if (!keep.size && !added) return base;
 
   for (const f of findings) f.kept = keep.has(f.valueKey);
   findings.sort((a, b) => a.start - b.start).forEach((f, i) => (f.id = i));

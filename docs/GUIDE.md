@@ -74,7 +74,9 @@ Detection is heuristic, so you stay in charge. Each entry in the findings list s
 - **Keep** says "this is not a secret". The value stays in the output, everywhere it occurs. The button
   turns into **Redact** so you can change your mind.
 - **Redact** (on a selection): select any text in the Input pane and a small bar appears with **Redact**
-  and **Remember**. Redact adds your selection to the findings. Use it for what the engine missed.
+  and **Remember**. Redact adds your selection to the findings. Use it for what the engine missed. A
+  selection that runs over a finding merges with it; the button reads **Redacted** only when findings
+  already cover all of the selection.
 - **Remember** keeps the value for this session, so it is redacted wherever it appears from now on,
   including inside encoded text, until you forget it, quit, lock Windows or wipe. Use it for a password
   that has no recognizable shape.

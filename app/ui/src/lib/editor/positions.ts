@@ -66,6 +66,27 @@ export function selectionToManual(from: number, to: number, codeAt: (pos: number
   return { start, end };
 }
 
+/**
+ * Whether `covers` hold every character of `r` but white space (the set `selectionToManual`
+ * trims). `codeAt` as there. Stops at the first uncovered character, so a large selection
+ * costs little unless it is covered almost to the end.
+ */
+export function coversText(r: Range, covers: readonly Range[], codeAt: (pos: number) => number): boolean {
+  let pos = r.start;
+  const gap = (to: number) => {
+    for (; pos < to; pos++) if (!isSpace(codeAt(pos))) return true;
+    return false;
+  };
+  for (const c of mergeRanges(covers)) {
+    if (c.end <= pos) continue;
+    if (c.start >= r.end) break;
+    if (gap(c.start)) return false;
+    pos = c.end;
+    if (pos >= r.end) return true;
+  }
+  return !gap(r.end);
+}
+
 /** Sorted, with overlapping and touching ranges merged and empty ones dropped. */
 export function mergeRanges(ranges: readonly Range[]): Range[] {
   const sorted = ranges.filter((r) => r.end > r.start).sort((x, y) => x.start - y.start || x.end - y.end);
