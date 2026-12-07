@@ -469,6 +469,9 @@ ax_has() {
   t=$(ax_text)
   [[ $t == *"$1"* ]]
 }
+ax_lacks() { ! ax_has "$1"; }
+# notices: how many 'Clipboard scrubbed' notices the window text on stdin holds (a title per notice).
+notices() { grep -c $'^AXStaticText\tClipboard scrubbed$' || true; }
 # ax_seen <seconds> <text>: the window shows the text within that time (a notice leaves after
 # 3.6 s); everything it showed then is in $seen.
 seen=
@@ -1066,7 +1069,7 @@ challenge_i() {
 # N. Scrub from the keyboard: Cmd+K over open Settings, "scrub", Return; then Esc on a notice
 # closes only the notice.
 challenge_n() {
-  local t="" offered="" said="" scrubbed="" tabs=0 reached="" f="" t0="" el=""
+  local t="" offered="" said="" scrubbed="" tabs=0 reached="" f="" t0="" el="" before="" after=""
   if ! ready; then
     row N1 FAIL "Redactor is not running with its window on screen"
     return 1
@@ -1103,6 +1106,9 @@ challenge_n() {
     return 0
   fi
   front || true
+  # N1's own 'Clipboard scrubbed' may still be up (a fast Mac): let it go first, so one notice is
+  # Tabbed to. Its count is checked below either way.
+  wait_for 6 ax_lacks "Clipboard scrubbed" || true
   clip_set "$test_lines" || true
   key r ctrl alt || true
   if ! ax_seen 3 "Clipboard scrubbed"; then
@@ -1128,14 +1134,18 @@ challenge_n() {
     return 0
   fi
   shot N2-notice-focused
+  before=$(ax_text | notices)
   key escape || true
   sleep 0.8
   t=$(ax_text)
   keep N2 "$t"
-  if [[ $t != *"Clipboard scrubbed"* && $t == *"Screen-capture shield"* ]]; then
-    keyed N2 1 "Settings open, $tabs Shift+Tabs ($el ms) put the focus on the notice's $(printf '%s' "$reached" | cut -f2) button; Esc closed the notice and Settings stayed open"
+  after=$(printf '%s\n' "$t" | notices)
+  # Esc closes the notice whose button has the focus: one 'Clipboard scrubbed' fewer (another one
+  # still up is not this check's business), and Settings stays open.
+  if [ "$after" -eq $((before - 1)) ] && [[ $t == *"Screen-capture shield"* ]]; then
+    keyed N2 1 "Settings open, $tabs Shift+Tabs ($el ms) put the focus on the notice's $(printf '%s' "$reached" | cut -f2) button; Esc closed that notice ($before notices before, $after after) and Settings stayed open"
   else
-    keyed N2 0 "after Esc on the notice's button: notice $([[ $t == *"Clipboard scrubbed"* ]] && echo "still there" || echo gone), Settings $([[ $t == *"Screen-capture shield"* ]] && echo open || echo closed)"
+    keyed N2 0 "after Esc on the notice's button: $before 'Clipboard scrubbed' notices before, $after after (one fewer expected); Settings $([[ $t == *"Screen-capture shield"* ]] && echo open || echo closed)"
   fi
 }
 
