@@ -351,6 +351,8 @@ class Workspace {
     this.manual = [];
     this.response = null;
     this.tooLarge = null;
+    // New text, so no file name: open() sets its own after this.
+    this.fileName = null;
     this.#setOutput('', { spans: [], findings: [], fresh: new Set(), motion: false });
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },

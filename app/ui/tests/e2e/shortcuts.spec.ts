@@ -55,6 +55,23 @@ test.describe('shortcuts', () => {
     expect(save?.args.suggestedName).toBe('staging-notes.safe.txt');
   });
 
+  // Paste & scrub replaces the opened file's text, so its name no longer fits.
+  test('paste_and_scrub_forgets_the_opened_file_name', async ({ page, problems: _ }) => {
+    await openApp(page);
+    await page.keyboard.press('Control+o');
+    await expect(page.getByTestId('verified')).toBeVisible();
+    await expect(page.locator('.file')).toHaveText('staging-notes.txt');
+    await page.evaluate(() => window.__REDACTOR_MOCK__?.setClipboard('unrelated text from somewhere else'));
+    await page.getByRole('button', { name: /Paste & scrub/ }).click();
+    await expect(page.getByTestId('input-count')).toContainText('34 chars');
+    await expect(page.getByTestId('verified')).toBeVisible();
+    await expect(page.locator('.file')).toHaveCount(0);
+    await blur(page);
+    await page.keyboard.press('Control+s');
+    await expect(page.locator('.toast', { hasText: 'Safe copy saved' })).toBeVisible();
+    expect((await called(page, 'save_text_file')).at(-1)?.args.suggestedName).toBe('redacted.safe.txt');
+  });
+
   test('ctrl_shift_x_wipes', async ({ page, problems: _ }) => {
     await openApp(page);
     await pasted(page);
