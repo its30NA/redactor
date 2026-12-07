@@ -13,6 +13,8 @@ ldap:
   password: '⟦Password|its-Fake-pw9⟧'
 smtp:
   password: "⟦Password|a%b^c*d(e)f1⟧"
+legacy:
+  password: '⟦Password|Tulip''Harbor94⟧'
 healthcheck:
   path: /healthz
   interval: 10s

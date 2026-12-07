@@ -2468,9 +2468,9 @@ fn is_field(w: &str) -> bool {
     name > 0 && w.as_bytes().get(name) == Some(&b'=')
 }
 
-/// A quoted string at `p` (`"…"` with backslash escapes, `'…'`, `` `…` ``) on one line.
-/// Returns the inner range (or `None` for an empty / unterminated string), the end, and
-/// whether the closing quote was found.
+/// A quoted string at `p` (`"…"` with backslash escapes, `'…'` with `''` escapes, `` `…` ``) on
+/// one line. Returns the inner range (or `None` for an empty / unterminated string), the end,
+/// and whether the closing quote was found.
 fn quoted_value(text: &str, p: usize) -> Option<(Option<Range<usize>>, usize, bool)> {
     let b = text.as_bytes();
     let q = *b.get(p)?;
@@ -2488,6 +2488,9 @@ fn quoted_value(text: &str, p: usize) -> Option<(Option<Range<usize>>, usize, bo
             // It ends where `line_end` does: before `\r\n`, not inside it.
             b'\n' => return Some((None, i, false)),
             b'\r' if b.get(i + 1) == Some(&b'\n') => return Some((None, i, false)),
+            // `'Tulip''Harbor94'`: YAML, SQL, a shell and Python read a doubled `'` inside a
+            // single-quoted string as part of one value (`''`, the empty string, still ends).
+            b'\'' if q == b'\'' && i > p + 1 && b.get(i + 1) == Some(&b'\'') => i += 2,
             c if c == q => {
                 let v = (i > p + 1).then_some(p + 1..i);
                 return Some((v, i + 1, true));

@@ -1,6 +1,6 @@
 //! Secrets hard-coded in declarations: a declaration keyword before the key (`var`,
-//! `public`) and a type annotation between the key and its `=` (`: string`, `: &str`, Go's
-//! `string`).
+//! `public`), a type annotation between the key and its `=` (`: string`, `: &str`, Go's
+//! `string`), and a YAML or shell single-quoted value with a doubled `''` inside.
 //!
 //! Every value here is fake.
 
@@ -151,4 +151,27 @@ fn type_annotations_without_a_value_stay_untouched() {
     ] {
         assert_untouched(text);
     }
+}
+
+#[test]
+fn doubled_single_quote_stays_inside_the_value() {
+    let v = "Tulip''Harbor94";
+    for text in [
+        "password: 'Tulip''Harbor94'\n",
+        "database:\n  user: app\n  password: 'Tulip''Harbor94'\n",
+        "PASSWORD='Tulip''Harbor94'\n",
+        "password = 'Tulip''Harbor94'\n",
+    ] {
+        assert_redacted(text, v);
+        let out = scan_at(text, Sensitivity::Balanced);
+        assert!(
+            !out.output.contains("Harbor94"),
+            "{text:?}: {:?}",
+            out.output
+        );
+    }
+    // The empty string, and a triple-quoted one, read as before.
+    assert_untouched("password: ''\n");
+    assert_untouched("x = '''doc'''\n");
+    assert_redacted("password = '''Tulip-Harbor-91'''\n", PW);
 }
