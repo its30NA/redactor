@@ -222,6 +222,24 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: tools/release/package-scrub.sh "$TAG" "$TARGET" dist
+      # The README's install lines for this platform, run on the archive as a user would (in a
+      # temporary folder with a temporary HOME), install a scrub that prints this version.
+      - name: The README's install steps work on the archive
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          archive="dist/scrub-$TAG-$TARGET.tar.gz"
+          if [ "$TARGET" = x86_64-apple-darwin ]; then
+            if arch -x86_64 /usr/bin/true 2> /dev/null; then
+              tools/release/check-scrub-archive.sh "$TAG" "$TARGET" "$archive" arch -x86_64
+            else
+              SCRUB_CHECK_NO_RUN=1 tools/release/check-scrub-archive.sh "$TAG" "$TARGET" "$archive"
+            fi
+          else
+            tools/release/check-scrub-archive.sh "$TAG" "$TARGET" "$archive"
+          fi
       - name: Package (zip)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -234,6 +252,56 @@ jobs:
           Copy-Item "target/$env:TARGET/release/scrub.exe" "stage/$name/"
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md "stage/$name/"
           Compress-Archive -Path "stage/$name" -DestinationPath "dist/$name.zip"
+      # The README's Windows lines (the powershell block under "Install `scrub`"), run on the zip
+      # as a user would, in a temporary folder with a temporary LOCALAPPDATA: the zip unpacks to
+      # the versioned folder, and the scrub.exe copied to %LOCALAPPDATA%\scrub prints this version.
+      - name: The README's install steps work on the zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "scrub-$env:TAG-$env:TARGET"
+          $version = $env:TAG.Substring(1)
+          $readme = @(Get-Content README.md)
+          $section = [Array]::IndexOf($readme, '### Install `scrub`')
+          if ($section -lt 0) { throw 'README.md has no "### Install `scrub`" heading' }
+          $lines = @()
+          $inBlock = $false
+          foreach ($line in $readme[($section + 1)..($readme.Count - 1)]) {
+            if (-not $inBlock) {
+              if ($line.StartsWith('### ')) { break }
+              if ($line -eq '```powershell') { $inBlock = $true }
+              continue
+            }
+            if ($line -eq '```') { break }
+            if ($line.Trim() -and -not $line.TrimStart().StartsWith('#')) {
+              $lines += $line.Replace('<version>', $version)
+            }
+          }
+          if ($lines.Count -eq 0) { throw 'README.md has no Windows install lines under "Install `scrub`"' }
+          if (-not ($lines -join "`n").Contains("$name.zip")) { throw "the README's Windows lines do not unpack $name.zip" }
+          $work = Join-Path $env:RUNNER_TEMP 'scrub-readme-check'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          Copy-Item "dist/$name.zip" $work
+          $env:LOCALAPPDATA = Join-Path $work 'LocalAppData'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA | Out-Null
+          Push-Location $work
+          try {
+            foreach ($line in $lines) {
+              Write-Host "  $line"
+              Invoke-Expression $line
+            }
+          } finally {
+            Pop-Location
+          }
+          if (-not (Test-Path (Join-Path $work "$name/scrub.exe"))) { throw "the zip did not unpack to $name\scrub.exe" }
+          $out = & (Join-Path $env:LOCALAPPDATA 'scrub/scrub.exe') version
+          if ($LASTEXITCODE -ne 0 -or -not ("$out" -like "scrub $version *")) {
+            throw "installed scrub prints '$out', expected 'scrub $version ...'"
+          }
+          Write-Host "zip check passed: $out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-scrub-${{ matrix.target }}
