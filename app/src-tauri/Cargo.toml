@@ -94,7 +94,7 @@ block2 = "=0.6.2"
 dispatch2 = "=0.3.1"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "std", "block2", "NSArray", "NSData", "NSDate", "NSDictionary", "NSDistributedNotificationCenter",
-    "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop", "NSString",
+    "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSProcessInfo", "NSRunLoop", "NSString",
     "NSUserDefaults", "NSValue",
 ] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
