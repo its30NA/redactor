@@ -8,13 +8,12 @@
   import InputPane from './InputPane.svelte';
   import OutputPane from './OutputPane.svelte';
   import ScanSeam from './ScanSeam.svelte';
-  import { keyOsFrom } from '../lib/keys';
+  import type { KeyOs } from '../lib/keys';
   import { workspace } from '../lib/workspace.svelte';
   import type { AppInfo } from '../lib/types';
 
-  let { info }: { info: AppInfo | null } = $props();
-  // Windows keys until app_info answers.
-  const os = $derived(keyOsFrom(info?.platform ?? ''));
+  // `os`: App's, so the panes have this OS's keys from the first frame, not after app_info (F19).
+  let { info, os }: { info: AppInfo | null; os: KeyOs } = $props();
 
   const narrow = new MediaQuery('(max-width: 1179px)', false);
   const short = new MediaQuery('(max-height: 700px)', false);
