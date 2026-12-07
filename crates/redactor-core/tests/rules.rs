@@ -894,6 +894,70 @@ fn url_userinfo_scan_cap_respects_char_boundaries() {
     }
 }
 
+fn private_key_output(text: &str, s: Sensitivity) -> String {
+    only("private_key")
+        .scan(
+            text,
+            &ScanRequest {
+                sensitivity: Some(s),
+                ..ScanRequest::default()
+            },
+        )
+        .output
+}
+
+/// A BEGIN header named in prose, with no END marker and no key lines after it, is no key:
+/// the sentence and the paragraphs after it stay.
+#[test]
+fn pem_header_in_prose_keeps_the_prose() {
+    for text in [
+        "My key file starts with -----BEGIN RSA PRIVATE KEY----- but openssl says unable to load key. What does this mean\nand how do I convert it to the new format, so that the server accepts it\n\nSecond paragraph here, unrelated to keys at all, with plenty of words in it to read.\n",
+        "The file begins with\n-----BEGIN OPENSSH PRIVATE KEY-----\nand then the base64 body, which I have left out here because it is the real one.\nIs that the right format for the deploy step?\n",
+    ] {
+        for s in [Sensitivity::Balanced, Sensitivity::Paranoid] {
+            assert_eq!(private_key_output(text, s), text, "{s:?}");
+        }
+    }
+}
+
+/// A key cut off before its END marker is covered up to its last base64 line; the question
+/// after it stays. Header lines, an indented body, a key inside a JSON string and a key
+/// flattened onto the marker's line are bodies too.
+#[test]
+fn truncated_pem_stops_at_the_next_prose_line() {
+    let mut g = Gen::named("pem truncated before prose");
+    let (a, b, c) = (g.from(B64, 64), g.from(B64, 64), g.from(B64, 10));
+    let dek = g.hex(16).to_uppercase();
+    for (text, want) in [
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\n{a}\n{b}\n{c}\nWhy does openssl say unable to load key?\nthanks\n"),
+            "[REDACTED: Private Key]\nWhy does openssl say unable to load key?\nthanks\n".to_string(),
+        ),
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\r\n{a}\r\n{b}\r\n\r\nSecond paragraph, no key here.\r\n"),
+            "[REDACTED: Private Key]\r\n\r\nSecond paragraph, no key here.\r\n".to_string(),
+        ),
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,{dek}\n\n{a}\n{b}\nthanks\nIt fails on the server.\n"),
+            "[REDACTED: Private Key]\nthanks\nIt fails on the server.\n".to_string(),
+        ),
+        (
+            format!("tls:\n  key: |\n    -----BEGIN PRIVATE KEY-----\n    {a}\n    {b}\n  cert: server.crt\n"),
+            "tls:\n  key: |\n    [REDACTED: Private Key]\n  cert: server.crt\n".to_string(),
+        ),
+        (
+            format!(r#"{{"private_key": "-----BEGIN PRIVATE KEY-----\n{a}\n{b}", "client_email": "svc@example.com"}}"#),
+            r#"{"private_key": "[REDACTED: Private Key]", "client_email": "svc@example.com"}"#.to_string(),
+        ),
+        (
+            format!("KEY=-----BEGIN RSA PRIVATE KEY----- {a} {b} {c}\nnext line here\n"),
+            "KEY=[REDACTED: Private Key]\nnext line here\n".to_string(),
+        ),
+    ] {
+        assert_eq!(private_key_output(&text, Sensitivity::Balanced), want, "{text:?}");
+    }
+}
+
 /// A JSON or C escape (`\n`, `\t`) or an ANSI colour code glued before a token is a
 /// boundary, not a word character; `\\n` (an escaped backslash, then `n`) is not.
 #[test]
