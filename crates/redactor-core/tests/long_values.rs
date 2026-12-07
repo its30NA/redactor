@@ -398,6 +398,50 @@ fn url_password_ends_at_the_last_host_at() {
     }
 }
 
+/// An unencoded `@` in a password that also holds `#`, `/` or `?`: the password runs to the
+/// later `@` across one short segment, so no part of it is left in the output. An `@` that
+/// starts a path segment (`/@scope`) or sits in a query value (`?email=a@…`) is the URL's.
+#[test]
+fn url_password_with_at_and_hash_slash_or_query() {
+    for (text, pw) in [
+        (
+            "DATABASE_URL=postgres://appuser:P@ssw0rd#2024@db.example.com:5432/app\n",
+            "P@ssw0rd#2024",
+        ),
+        (
+            "mysql://root:Adm1n@Synth/42@localhost/app\n",
+            "Adm1n@Synth/42",
+        ),
+        (
+            "mongodb://admin:S3cr3t@Synth?x@cluster0.example.net/db\n",
+            "S3cr3t@Synth?x",
+        ),
+        (
+            "https://u:Synth3ticPw9@registry.example.com/@scope/pkg\n",
+            "Synth3ticPw9",
+        ),
+        (
+            "https://u:Synth3ticPw9@host.example.com/?email=a@example.com\n",
+            "Synth3ticPw9",
+        ),
+        (
+            "https://u:Synth3ticPw9@host.example.com:8443/me@example.com\n",
+            "Synth3ticPw9",
+        ),
+    ] {
+        let out = scan(text);
+        let got: Vec<&str> = out
+            .findings
+            .iter()
+            .filter(|f| f.detector == "url_userinfo_password")
+            .map(|f| &text[f.start..f.end])
+            .collect();
+        assert_eq!(got, [pw], "{text:?}");
+        let host = &text[text.find(pw).unwrap() + pw.len()..];
+        assert!(out.output.ends_with(host), "{text:?}: {}", out.output);
+    }
+}
+
 /// A value longer than its rule's window is found by that rule, not only by the classifier:
 /// the window widens until the match ends inside it.
 #[test]

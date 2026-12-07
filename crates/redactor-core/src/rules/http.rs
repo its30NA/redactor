@@ -276,7 +276,8 @@ const MAX_SPECIAL_PASSWORD: usize = 256;
 /// Neither scan crosses a `/`, and every `://` holds one, so the work stays linear. A
 /// password with `/`, `?` or `#` in it (`app:Xy7/kL9@db`) is read past them, at most
 /// [`MAX_SPECIAL_PASSWORD`] bytes, unless what stands before the first of them is a port
-/// (`host:8443/users/@me`). A long random userinfo without a colon is a token
+/// (`host:8443/users/@me`). One with an `@` as well (`P@ss#2024@db`) runs to the later `@`
+/// across one short segment. A long random userinfo without a colon is a token
 /// (`https://<token>@git.example.com/…`).
 fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usize)> {
     let rest = &text[end..];
@@ -307,33 +308,56 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
             .rev()
             .find(|&i| b[i] == b'@' && host(b[i + 1]))
     };
+    let special = matches!(b.get(run), Some(b'/' | b'?' | b'#'));
+    let wide = || {
+        let mut hi = (run + MAX_SPECIAL_PASSWORD).min(rest.len());
+        while !rest.is_char_boundary(hi) {
+            hi -= 1;
+        }
+        run + rest[run..hi]
+            .find(|c: char| c.is_whitespace() || "\"'<>".contains(c))
+            .unwrap_or(hi - run)
+    };
+    // The host runs to a port, a path, a query or the end.
+    let host_ends = |at: usize, wide: usize| {
+        let he = (at + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
+        he == wide || matches!(b[he], b':' | b'/' | b'?' | b'#')
+    };
     if let Some(at) = last_at(run) {
+        // `P@ssw0rd#2024@db`: an `@` in a password that goes on past `/`, `?` or `#`. The
+        // later `@` ends it when one short segment (no `/`, `?`, `#`, `=`, `&`) leads to it
+        // and the host before the break has no port; `host/@scope` and `host/?a=b@c` are
+        // the URL's own.
+        let ported = |h: &[u8]| {
+            h.iter()
+                .rposition(|&c| c == b':')
+                .is_some_and(|i| i + 1 < h.len() && h[i + 1..].iter().all(u8::is_ascii_digit))
+        };
+        if special && !ported(&b[at + 1..run]) {
+            let wide = wide();
+            let seg = (run + 1..wide)
+                .find(|&i| b"/?#=&".contains(&b[i]))
+                .unwrap_or(wide);
+            let later = (run + 2..seg.min(wide.saturating_sub(1)))
+                .rev()
+                .find(|&i| b[i] == b'@' && host(b[i + 1]) && host_ends(i, wide));
+            if let Some(later) = later {
+                return Some((ss, ss + later, ss + later + 1));
+            }
+        }
         return Some((ss, ss + at, ss + at + 1));
     }
     // `app:Xy7/kL9mQ2@db`: the password goes on past `/`, `?`, `#` to an `@` and a host.
     if run == 0 || b[..run].iter().all(u8::is_ascii_digit) || run == rest.len() {
         return None;
     }
-    let mut hi = (run + MAX_SPECIAL_PASSWORD).min(rest.len());
-    while !rest.is_char_boundary(hi) {
-        hi -= 1;
-    }
-    let wide = run
-        + rest[run..hi]
-            .find(|c: char| c.is_whitespace() || "\"'<>".contains(c))
-            .unwrap_or(hi - run);
+    let wide = wide();
     // The first `@` with a host after it; a later one belongs to the path or query.
     let at = (run..wide.saturating_sub(1)).find(|&i| b[i] == b'@' && host(b[i + 1]))?;
     if rest[..at].contains("://") {
         return None;
     }
-    // The host runs to a port, a path, a query or the end.
-    let he = (at + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
-    let after_host = b.get(he).copied();
-    if !(he == wide || matches!(after_host, Some(b':' | b'/' | b'?' | b'#'))) {
-        return None;
-    }
-    Some((ss, ss + at, ss + at + 1))
+    host_ends(at, wide).then_some((ss, ss + at, ss + at + 1))
 }
 
 /// A Docker `"auth"` is base64 of `user:password`; a raw random token there counts too.
