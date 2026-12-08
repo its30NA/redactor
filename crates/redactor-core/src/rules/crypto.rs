@@ -283,16 +283,16 @@ enum Piece {
 /// string concatenation (`"…\n"` per line, `+` between them) or a JSON array of lines
 /// (`["-----BEGIN …", "…", "…"]`). Each piece is base64 only, closed by its quote (or an
 /// escaped line end), and as long as the first one, which has [`MIN_BODY_LINE`] characters
-/// or more; a shorter piece is the last one when no other quoted piece follows it. A longer
-/// piece, a blank line or any other text ends the body. `None` without a quote or with
+/// or more; a shorter piece is the last one when no other quoted piece follows it or when it
+/// reads as key data. A longer piece, a blank line or any other text ends the body. `None` without a quote or with
 /// fewer than [`MIN_BODY`] base64 characters, so a quoted BEGIN marker named in prose gives
 /// no block.
 fn quoted_body(body: &str) -> Option<usize> {
     let s = body.as_bytes();
     // Past the quotes, commas, `+`, blanks and (escaped) line ends at `i`: where the next
-    // piece starts, whether it is one (base64 right after a quote), and whether a blank line
-    // came first.
-    let gap = |mut i: usize| {
+    // piece starts, whether it is one (base64 right after a quote, or, `inside` a key
+    // already, after an escaped line end: `"L0\nL1\n"`), and whether a blank line came first.
+    let gap = |mut i: usize, inside: bool| {
         let mut lines = 0;
         loop {
             match s.get(i) {
@@ -303,9 +303,9 @@ fn quoted_body(body: &str) -> Option<usize> {
                 }
                 Some(&c) if c.is_ascii_whitespace() || b",+\"'".contains(&c) => i += 1,
                 Some(&c) => {
-                    let piece = i > 0
-                        && matches!(s[i - 1], b'"' | b'\'')
-                        && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                    let opened = i > 0 && matches!(s[i - 1], b'"' | b'\'')
+                        || inside && i >= 2 && &s[i - 2..i] == b"\\n";
+                    let piece = opened && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
                     return (i, piece, lines > 1);
                 }
                 None => return (i, false, lines > 1),
@@ -314,7 +314,7 @@ fn quoted_body(body: &str) -> Option<usize> {
     };
     let (mut i, mut b64, mut end, mut first) = (0, 0, 0, 0);
     loop {
-        let (at, quote, blank) = gap(i);
+        let (at, quote, blank) = gap(i, first > 0);
         if !quote || blank && first > 0 {
             break;
         }
@@ -336,9 +336,15 @@ fn quoted_body(body: &str) -> Option<usize> {
         if run > first {
             break;
         }
-        // A shorter piece ends the key only when no quoted piece follows it.
+        // A shorter piece is the key's last line when no quoted piece follows it, or when it
+        // reads as key data (`=` at the end, `+` or `/`, random); a name (`AdminUserForProd`)
+        // in the strings after a key is none.
         let last = run < first;
-        if last && gap(i + run).1 && !s[i..i + run].ends_with(b"=") {
+        let piece = &body[i..i + run];
+        let data = piece.ends_with('=')
+            || piece.contains(['+', '/'])
+            || crate::context::value_score(piece) >= 0.5;
+        if last && gap(i + run, true).1 && !data {
             break;
         }
         b64 += s[i..i + run].iter().filter(|&&c| c != b'=').count();

@@ -993,6 +993,28 @@ fn truncated_pem_in_quoted_pieces_is_covered() {
         let out = private_key_output(&text, Sensitivity::Relaxed);
         assert!(!out.contains(&short) && !out.contains(&a), "{text:?}: {out:?}");
     }
+    // A short random last line is the key's even with more strings after it (a dict, a call),
+    // and a piece may hold several lines.
+    for (text, rest) in [
+        (
+            format!("{{\"private_key\": \"-----BEGIN PRIVATE KEY-----\\n\" \"{a}\\n\" \"{b}\\n\" \"{short}\\n\", \"client_email\": \"svc@example.com\"}}\n"),
+            "\"client_email\": \"svc@example.com\"}\n",
+        ),
+        (
+            format!("load_key(\"-----BEGIN PRIVATE KEY-----\\n\" \"{a}\\n\" \"{b}\\n\" \"{short}\\n\", \"rsa\")\n"),
+            "\"rsa\")\n",
+        ),
+        (
+            format!("key = (\"-----BEGIN PRIVATE KEY-----\\n\"\n  \"{a}\\n{b}\\n\"\n  \"{c}\\n{short}\\n\")\n"),
+            ")\n",
+        ),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(
+            [&a, &b, &c, &short].iter().all(|v| !out.contains(v.as_str())) && out.ends_with(rest),
+            "{text:?}: {out:?}"
+        );
+    }
     // Strings after the key that are no key lines stay: a shorter string with more strings
     // after it, a longer one, and strings after a blank line.
     for (text, want) in [
