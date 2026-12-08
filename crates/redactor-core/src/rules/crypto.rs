@@ -224,9 +224,9 @@ impl PemDetector {
 const MIN_BODY: usize = 64;
 /// Shortest body line; only the last one may be shorter.
 const MIN_BODY_LINE: usize = 16;
-/// What marks a key's last line as cut off: `MIIE...`, `MIIE…`, `MIIE [truncated]`,
-/// `MIIE <snip>`, `MIIE (rest omitted)`.
-const CUT_MARKS: [&str; 5] = ["...", "\u{2026}", "[", "<", "("];
+/// What marks a key's last line as cut off: `MIIE...`, `MIIE..`, `MIIE…`, `MIIE [truncated]`,
+/// `MIIE <snip>`, `MIIE (rest omitted)`, `MIIE etc`, `MIIE --`, `MIIE>`, `MIIE~`.
+const CUT_MARKS: [&str; 9] = ["..", "\u{2026}", "[", "<", "(", "etc", "--", ">", "~"];
 /// Most `Name: value` lines read between the BEGIN marker and the body.
 const MAX_HEADER_LINES: usize = 8;
 
@@ -293,10 +293,13 @@ enum Piece {
 fn quoted_body(body: &str) -> Option<usize> {
     let s = body.as_bytes();
     // Past the quotes, commas, `+`, blanks and (escaped) line ends at `i`: where the next
-    // piece starts, whether it is one (base64 right after a quote, or, `inside` a key
-    // already, after an escaped line end: `"L0\nL1\n"`), and whether a blank line came first.
+    // piece starts, whether it is one, and whether a blank line came first. The first quote
+    // closes a string (the marker's or the last piece's), the second opens the next piece,
+    // which starts right after it even with a `+` (one base64 line in 64 starts with one).
+    // `inside` a key already, a piece may also start after an escaped line end
+    // (`"L0\nL1\n"`).
     let gap = |mut i: usize, inside: bool| {
-        let mut lines = 0;
+        let (mut lines, mut quotes) = (0, 0);
         loop {
             match s.get(i) {
                 Some(b'\\') if matches!(s.get(i + 1), Some(b'n' | b'r')) => i += 2,
@@ -304,11 +307,22 @@ fn quoted_body(body: &str) -> Option<usize> {
                     lines += 1;
                     i += 1;
                 }
-                Some(&c) if c.is_ascii_whitespace() || b",+\"'".contains(&c) => i += 1,
+                Some(b'"' | b'\'') => {
+                    quotes += 1;
+                    i += 1;
+                    if quotes == 2 {
+                        let piece = s
+                            .get(i)
+                            .is_some_and(|&c| c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                        return (i, piece, lines > 1);
+                    }
+                }
+                Some(&c) if c.is_ascii_whitespace() || c == b',' || c == b'+' => i += 1,
                 Some(&c) => {
-                    let opened = i > 0 && matches!(s[i - 1], b'"' | b'\'')
-                        || inside && i >= 2 && &s[i - 2..i] == b"\\n";
-                    let piece = opened && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                    let piece = inside
+                        && i >= 2
+                        && &s[i - 2..i] == b"\\n"
+                        && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
                     return (i, piece, lines > 1);
                 }
                 None => return (i, false, lines > 1),
@@ -443,12 +457,15 @@ fn unterminated_body(body: &str) -> Option<usize> {
         let Some(at) = next else { break };
         let (st, e, n) = pem_line(s, at);
         if st == e {
+            // A full line, or a short last one with a digit, `+`, `/` or `=` (`thanks` is none).
             let full = n.is_some_and(|m| {
                 let (st, e, _) = pem_line(s, m);
-                e - st >= MIN_BODY_LINE
-                    && s[st..e]
-                        .iter()
+                let l = &s[st..e];
+                !l.is_empty()
+                    && l.iter()
                         .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+                    && (l.len() >= MIN_BODY_LINE
+                        || l.iter().any(|c| c.is_ascii_digit() || b"+/=".contains(c)))
             });
             if full && took {
                 next = n;

@@ -1052,6 +1052,11 @@ fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
         " [truncated]",
         " <snip>",
         " (rest omitted)",
+        "..",
+        " etc",
+        " --",
+        ">",
+        "~",
     ] {
         for p in [&part, &short] {
             let text = format!(
@@ -1081,6 +1086,23 @@ fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
             && out.ends_with("thanks\n"),
         "{out:?}"
     );
+    // Double-spaced with a short last line.
+    let last = format!("{}9=", g.from(B64, 10));
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{last}\n\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(!out.contains(&last) && out.ends_with("thanks\n"), "{out:?}");
+    // Quoted pieces where a line starts with `+` (one line in 64 does).
+    let plus = format!("+{}", g.from(B64, 63));
+    for text in [
+        format!("KEY = [\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{plus}\", \"{b}\", \"{last}\"]\n"),
+        format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{plus}\\n\" +\n  \"{b}\\n\";\n"),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(
+            [&a, &plus, &b].iter().all(|v| !out.contains(v.as_str())),
+            "{text:?}: {out:?}"
+        );
+    }
     // Quoted pieces with the cut mark inside the last quote.
     for tail in ["...", "\u{2026}", " [truncated]"] {
         for p in [&part, &short] {
