@@ -892,6 +892,13 @@ pub(crate) const WEAK_VOID: &[&str] = &[
     "file",
 ];
 
+/// Endings a [`TECH_TERMS`] word takes and stays technical (`utf8mb4`, `Base64Encoded`,
+/// `utf16le`). Compared lowercase with the term cut off.
+pub(crate) const TECH_SUFFIXES: &[&str] = &[
+    "mb3", "mb4", "le", "be", "i", "d", "id", "encoded", "encoding", "decoded", "url", "urlsafe",
+    "hash", "hashed", "string",
+];
+
 /// Words of a password rule: `MinLength8` and `minimum12chars` describe a password, they
 /// are not one.
 pub(crate) const POLICY_WORDS: &[&str] = &[

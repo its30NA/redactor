@@ -514,7 +514,7 @@ fn first_word(text: &str, key: &Key, p: &RawPair) -> Option<RawPair> {
 }
 
 /// A word that names how a secret is made or checked, not the secret: a technical term
-/// (`argon2id`, `OAuth2`), one in parts (`PBKDF2-SHA256`) or at the start (`utf8mb4`,
+/// (`argon2id`, `OAuth2`), one in parts (`PBKDF2-SHA256`) or with a known ending (`utf8mb4`,
 /// `Base64Encoded`), a version (`v2.4.1`) or two or more policy words with a number
 /// (`MinLength8`, `minimum12chars`).
 fn technical_word(w: &str) -> bool {
@@ -534,10 +534,14 @@ fn technical_word(w: &str) -> bool {
     {
         return true;
     }
-    if lexicon::TECH_TERMS
-        .iter()
-        .any(|t| t.len() >= 4 && lower.starts_with(t))
-    {
+    // A term with a known ending (`utf8mb4`, `Base64Encoded`); any other rest may be a
+    // password that starts with a term (`Base64Fake!x9`, `scryptMango81`).
+    if lexicon::TECH_TERMS.iter().any(|t| {
+        t.len() >= 4
+            && lower
+                .strip_prefix(t)
+                .is_some_and(|r| lexicon::TECH_SUFFIXES.contains(&r))
+    }) {
         return true;
     }
     // Letter runs, split at digits and at a lower-to-upper change.
@@ -1662,9 +1666,24 @@ fn prose_like(v: &str) -> bool {
                 || lexicon::FUNCTION_WORDS.contains(&w.as_str())
                 || lexicon_phrase_word(w)
         })
-        || words
-            .windows(2)
-            .any(|p| lexicon::PROSE_PAIRS.contains(&(p[0].as_str(), p[1].as_str())))
+        || as_phrase(&words)
+}
+
+/// `as` makes a sentence at the start (`as requested`, `as per email`), next to a past
+/// participle (`stored as plaintext`, `as configured`), before `per`, `shown`, `seen`,
+/// `written` or `given`, or in one of [`lexicon::PROSE_PAIRS`] (`same as`). Elsewhere it may
+/// be a passphrase's word (`purple monkey as dishwasher`).
+fn as_phrase(words: &[String]) -> bool {
+    let participle = |w: &str| w.len() > 4 && w.ends_with("ed");
+    words.first().is_some_and(|w| w == "as")
+        || words.windows(2).any(|p| {
+            let (a, b) = (p[0].as_str(), p[1].as_str());
+            lexicon::PROSE_PAIRS.contains(&(a, b))
+                || a == "as"
+                    && (participle(b)
+                        || matches!(b, "per" | "shown" | "seen" | "written" | "given"))
+                || b == "as" && participle(a)
+        })
 }
 
 /// Ends with sentence punctuation; a last word with digits (`Hello World 123!`) ends a

@@ -16,11 +16,11 @@ The corpus lives in `corpus/`. Positive files mark every secret; vendor-shaped t
 |---|---|
 | Positive files | 94 |
 | Negative files | 65 |
-| Marked secrets (Balanced) | 837 |
-| Marked secrets (Paranoid) | 839 |
-| Balanced recall | 100.0% (837/837) |
-| Paranoid recall | 100.0% (839/839) |
-| Balanced precision on positive files | 100.0% (837/837) |
+| Marked secrets (Balanced) | 841 |
+| Marked secrets (Paranoid) | 843 |
+| Balanced recall | 100.0% (841/841) |
+| Paranoid recall | 100.0% (843/843) |
+| Balanced precision on positive files | 100.0% (841/841) |
 | Balanced findings in negative files | 0 |
 | Paranoid findings in negative files | 32 |
 
@@ -91,7 +91,7 @@ The detectors are tuned against this corpus, so the numbers show that every know
 | `npmrc_docker_config.txt` | 5/5 | 100.0% | 5/5 | 100.0% | 5 | 100.0% |
 | `partial_leaks.txt` | 6/6 | 100.0% | 6/6 | 100.0% | 6 | 100.0% |
 | `password_hashes.txt` | 5/5 | 100.0% | 5/5 | 100.0% | 5 | 100.0% |
-| `password_then_words.txt` | 10/10 | 100.0% | 10/10 | 100.0% | 10 | 100.0% |
+| `password_then_words.txt` | 14/14 | 100.0% | 14/14 | 100.0% | 14 | 100.0% |
 | `pgpass_lines.txt` | 5/5 | 100.0% | 5/5 | 100.0% | 5 | 100.0% |
 | `plain_word_passwords.txt` | 6/6 | 100.0% | 6/6 | 100.0% | 6 | 100.0% |
 | `powershell.txt` | 6/6 | 100.0% | 6/6 | 100.0% | 6 | 100.0% |
