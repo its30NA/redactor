@@ -147,6 +147,29 @@ fn escape_tail(text: &str, start: usize, end: usize) -> usize {
     start
 }
 
+/// Words written together in CamelCase, each a capital and two or more lower-case letters,
+/// with digits between them (`BaoCaoThang10Nam2024`, `FacturesFournisseurs2024`). A random
+/// string changes case far more often (`Zq81mXv0pLr3TfK9wQe2Lm`).
+fn camel_words(p: &str) -> bool {
+    let mut words = 0;
+    let mut rest = p;
+    while !rest.is_empty() {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        rest = &rest[digits..];
+        if rest.is_empty() {
+            break;
+        }
+        let b = rest.as_bytes();
+        let lower = b[1..].iter().take_while(|c| c.is_ascii_lowercase()).count();
+        if !b[0].is_ascii_uppercase() || lower < 2 {
+            return false;
+        }
+        words += 1;
+        rest = &rest[1 + lower..];
+    }
+    words >= 2
+}
+
 fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     let bytes = text.as_bytes();
     // Glued to something that makes it part of another syntax: `%41…` (URL escapes), `\u…`,
@@ -163,16 +186,15 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     // Glued to a letter of a script that spaces its words: the run is the ASCII part of a
     // word (`Kundenübersicht`, `Zugänge`). Chinese, Japanese, Korean and Thai do not space
     // their words, so a run after their letters is judged.
-    // After such a word only its part is skipped: past the first `/`, `_`, `-` or `.` (and
-    // before the last one when a word is glued at the end too), the rest of the run is judged
-    // on its own (`Zugänge/Zq81mXv0pLr3TfK9wQe2Lm`). A run glued only at its end
-    // (`DuAn/BaoCaoThang10Nam2024/KhachHangMoiQ3tổng`) is a path of words.
+    // Only the glued word parts are skipped: up to the first `/`, `_`, `-` or `.` after a
+    // word glued at the start, from the last one before a word glued at the end. Each part
+    // between separators is then judged on its own (`Zugänge/Zq81mXv0pLr3TfK9wQe2Lm`,
+    // `Zq81mXv0pLr3TfK9wQe2Lm-Verträge.pdf`), and a part that reads as words and numbers
+    // (`Abrechnungsdaten2024`) or is written in CamelCase (`BaoCaoThang10Nam2024`) is the
+    // path's.
     let left = text[..s].chars().next_back().is_some_and(spaced_letter);
     let right = text[e..].chars().next().is_some_and(spaced_letter);
-    if right && !left {
-        return None;
-    }
-    if left {
+    if left || right {
         let run = &text[s..e];
         let sep = |c: char| matches!(c, '/' | '_' | '-' | '.');
         let ns = if left {
@@ -185,15 +207,21 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
         } else {
             Some(e)
         };
-        // A readable rest (`Abrechnungsdaten2024`, a word and a year) is the path's too.
-        return match (ns, ne) {
-            (Some(ns), Some(ne))
-                if ns < ne && !crate::rules::readable_query_value(&text[ns..ne]) =>
-            {
-                judge(text, ns, ne)
-            }
-            _ => None,
+        let (Some(ns), Some(ne)) = (ns, ne) else {
+            return None;
         };
+        let mut at = ns;
+        for part in text[ns..ne.max(ns)].split(sep) {
+            let (ps, pe) = (at, at + part.len());
+            at = pe + 1;
+            if part.is_empty() || crate::rules::readable_query_value(part) || camel_words(part) {
+                continue;
+            }
+            if let Some(c) = judge(text, ps, pe) {
+                return Some(c);
+            }
+        }
+        return None;
     }
     let tok = &text[s..e.min(s + MAX_RUN)];
     let lower = tok.to_ascii_lowercase();

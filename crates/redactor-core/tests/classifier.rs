@@ -211,8 +211,8 @@ fn secret_with_slashes_stays_one_finding() {
     }
 }
 
-/// A random string after a folder or word with umlauts or accents is still judged on its
-/// own: only the word part glued to the letter is skipped.
+/// A random string before or after a folder or word with umlauts or accents is still judged
+/// on its own: only the word part glued to the letter is skipped.
 #[test]
 fn random_string_after_an_accented_folder_is_found() {
     let r = "Zq81mXv0pLr3TfK9wQe2Lm";
@@ -221,6 +221,9 @@ fn random_string_after_an_accented_folder_is_found() {
         format!("https://example.sharepoint.com/sites/Vertr\u{e4}ge/{r}\n"),
         format!("Zug\u{e4}nge/prod/{r}\n"),
         format!("schl\u{fc}ssel_{r}\n"),
+        format!("/srv/{r}/Zug\u{e4}nge.pdf\n"),
+        format!("Datei {r}-Vertr\u{e4}ge.pdf\n"),
+        format!("{r}_\u{dc}bersicht\n"),
     ] {
         for s in [Sensitivity::Balanced, Sensitivity::Paranoid] {
             let out = scan_at(&text, s);
