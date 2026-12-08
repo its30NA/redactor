@@ -279,7 +279,13 @@ const MAX_SPECIAL_PASSWORD: usize = 256;
 /// (`host:8443/users/@me`). One with an `@` as well (`P@ss#2024@db`) runs to the later `@`
 /// across one short segment. A long random userinfo without a colon is a token
 /// (`https://<token>@git.example.com/…`).
-fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usize)> {
+fn userinfo(text: &str, start: usize, end: usize) -> Option<(usize, usize, usize)> {
+    // Web and VCS URLs name versions and branches after `@` in their path (`react@18`,
+    // `repo.git@main`); database and other service URLs do not.
+    let scheme = text[start..end]
+        .trim_end_matches("://")
+        .to_ascii_lowercase();
+    let web = scheme.starts_with("http") || scheme.starts_with("git") || scheme.contains('+');
     let rest = &text[end..];
     let user = rest
         .find(|c: char| c.is_whitespace() || ":/?#@\"'<>[]".contains(c))
@@ -327,8 +333,8 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
         // `P@ssw0rd#2024@db`: an `@` in a password that goes on past `/`, `?` or `#`. The
         // later `@` ends it when one short segment (no `/`, `?`, `#`, `=`, `&`) leads to it
         // and the host before the break has no port; `host/@scope` and `host/?a=b@c` are
-        // the URL's own. When a real host (a dot or `localhost`) comes before the break, the
-        // later `@` ends the password only when a host follows it (`P@ss.word/2024@db.internal`,
+        // the URL's own. In a web or VCS URL with a real host (a dot or `localhost`) before
+        // the break, the later `@` ends the password only when a host follows it (`P@ss.word/2024@db.internal`,
         // `Fake@pw.x/7@dev:3306`); a version, tag or branch there is the path's
         // (`git.example.com/tools.git@v1.4`, `unpkg.com/react@18`, `repo.git@feature-login`),
         // and taking it would make the value `PW@host/…` and leave the password's copies.
@@ -351,7 +357,7 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
                 let te = (later + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
                 let port =
                     b.get(te) == Some(&b':') && b.get(te + 1).is_some_and(u8::is_ascii_digit);
-                if !real(before) || port || host_name(&rest[later + 1..te]) {
+                if !web || !real(before) || port || host_name(&rest[later + 1..te]) {
                     return Some((ss, ss + later, ss + later + 1));
                 }
             }

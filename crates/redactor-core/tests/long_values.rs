@@ -472,6 +472,16 @@ fn url_password_with_at_and_hash_slash_or_query() {
             "postgres://u:P@ss.x/y@10.0.0.1/db\n",
             "P@ss.x/y",
         ),
+        // A database URL carries no versions: a bare service name after the later `@` is the
+        // host.
+        (
+            "postgres://app:P@ss.word/2024@db/app\n",
+            "P@ss.word/2024",
+        ),
+        (
+            "redis://:Fake@pw.x/7@cache\n",
+            "Fake@pw.x/7",
+        ),
         // A branch or tag name after the later `@` (no dot, no port) is the path's.
         (
             "pip install git+https://user:FAKEpw123@git.example.com/tools.git@feature-login\n",
