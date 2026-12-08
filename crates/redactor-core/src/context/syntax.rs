@@ -2224,6 +2224,23 @@ fn typed_value(text: &str, eq: usize) -> bool {
         && v.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
         && !v.bytes().any(|c| c.is_ascii_digit());
     let dotted = v.contains('.') && v.split('.').all(ident);
+    // `Field("Winter2024!")`, `SecretStr("…")`: a call with a password literal inside is read
+    // as before, which redacts it; `os.getenv("DB_PASSWORD")` names a variable and stays code.
+    let quoted = |q: char| {
+        v.split(q)
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let secret_arg = !v.starts_with(['"', '\'', '`'])
+        && quoted('"')
+            .iter()
+            .chain(quoted('\'').iter())
+            .any(|a| super::looks_like_password(a) || super::value_score(a) >= 0.5);
+    if secret_arg {
+        return false;
+    }
     v.starts_with(['"', '\'', '`'])
         || super::KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
         || super::is_expression(v)
@@ -2527,8 +2544,17 @@ fn quoted_value(text: &str, p: usize) -> Option<(Option<Range<usize>>, usize, bo
             b'\n' => return Some((None, i, false)),
             b'\r' if b.get(i + 1) == Some(&b'\n') => return Some((None, i, false)),
             // `'Tulip''Harbor94'`: YAML, SQL, a shell and Python read a doubled `'` inside a
-            // single-quoted string as part of one value (`''`, the empty string, still ends).
-            b'\'' if q == b'\'' && i > p + 1 && b.get(i + 1) == Some(&b'\'') => i += 2,
+            // single-quoted string as part of one value (`''`, the empty string, still ends),
+            // when a quote closes the value later on the line; in `'password='v'' | tee` the
+            // `''` is an empty string after the value.
+            b'\''
+                if q == b'\''
+                    && i > p + 1
+                    && b.get(i + 1) == Some(&b'\'')
+                    && text[i + 2..line_end(text, i + 2)].contains('\'') =>
+            {
+                i += 2
+            }
             c if c == q => {
                 let v = (i > p + 1).then_some(p + 1..i);
                 return Some((v, i + 1, true));

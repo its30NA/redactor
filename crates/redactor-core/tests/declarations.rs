@@ -215,3 +215,34 @@ fn bare_word_after_a_type_is_still_a_value() {
         Sensitivity::Balanced,
     );
 }
+
+/// A call after a type's `=` with a password literal in it (Pydantic settings): the literal is
+/// still redacted, as 2.2.0 did. A call that names an environment variable is code.
+#[test]
+fn typed_call_with_a_password_literal_is_redacted() {
+    for (text, v) in [
+        ("password: str = Field(\"Winter2024!\")\n", "Winter2024!"),
+        (
+            "DB_PASSWORD: str = Field(default=\"Winter2024!\")\n",
+            "Winter2024!",
+        ),
+        (
+            "password: SecretStr = SecretStr(\"Winter2024!\")\n",
+            "Winter2024!",
+        ),
+    ] {
+        assert_redacted(text, v);
+    }
+    assert_untouched("    password: str = os.getenv(\"DB_PASSWORD\")\n");
+}
+
+/// A shell string that closes before the value and an empty `''` after it
+/// (`'password='v''`): the `''` is no doubled quote when no quote closes the value later.
+#[test]
+fn empty_string_after_a_shell_value_is_no_doubled_quote() {
+    assert_redacted_at(
+        "echo 'password='Winter2024!'' | tee x\n",
+        "Winter2024!",
+        Sensitivity::Balanced,
+    );
+}
