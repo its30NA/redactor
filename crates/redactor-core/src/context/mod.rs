@@ -1699,7 +1699,7 @@ fn prose_like(v: &str) -> bool {
                 || lexicon_phrase_word(w)
         })
         // `as requested`, `stored as plaintext`; but `as discussed, bluebird` gives a password.
-        || as_rest(&words).is_some_and(|rest| {
+        || as_rest(v, &words).is_some_and(|rest| {
             rest.iter()
                 .all(|w| is_stopword(w) || is_lexicon_word(w) || lexicon_phrase_word(w))
         })
@@ -1709,22 +1709,41 @@ fn prose_like(v: &str) -> bool {
 /// phrase is `as` at the start with the word after it (`as requested`), `as` before a past
 /// participle (`as configured`), `as` before `per`, `shown`, `seen`, `written` or `given` with
 /// the word after those (`as per email`, `as shown above`), or one of
-/// [`lexicon::PROSE_PAIRS`] (`same as`, `stored as`). Elsewhere `as` may be a passphrase's
-/// word (`purple monkey as dishwasher`, `tangled as horse battery`).
-fn as_rest(words: &[String]) -> Option<Vec<&str>> {
+/// [`lexicon::PROSE_PAIRS`] (`same as`, `stored as`). A word after the phrase's last word is
+/// taken only when no `,` or `:` ends the phrase and it does not look like a password
+/// (`as given Tulip#Harbor94`, `as seen, letmein`). Elsewhere `as` may be a passphrase's
+/// word (`purple monkey as dishwasher`, `tangled as horse battery`). `words` are the
+/// lowercased words of `v`, as [`prose_like`] makes them.
+fn as_rest<'w>(v: &str, words: &'w [String]) -> Option<Vec<&'w str>> {
+    // The words as written, to see the punctuation after them and the password's shape.
+    let raw: Vec<&str> = v
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .take(words.len())
+        .collect();
     let participle = |w: &str| w.len() > 4 && w.ends_with("ed");
     let pointer = |w: &str| matches!(w, "per" | "shown" | "seen" | "written" | "given");
+    // The word at `k` may be taken after the word at `k - 1`.
+    let takes = |k: usize| {
+        k < words.len()
+            && raw.get(k - 1).is_none_or(|p| !p.ends_with([',', ':', ';']))
+            && raw.get(k).is_none_or(|w| {
+                let w = w.trim_end_matches([',', ';', ':', '.']);
+                !(looks_like_password(w) || value_score(w) >= 0.5)
+            })
+    };
     let mut used = vec![false; words.len()];
     for i in 0..words.len() {
         let a = words[i].as_str();
         let b = words.get(i + 1).map(String::as_str);
         let pair = b.is_some_and(|b| lexicon::PROSE_PAIRS.contains(&(a, b)));
-        let led = a == "as" && (i == 0 || b.is_some_and(|b| participle(b) || pointer(b)));
+        let led =
+            a == "as" && (i == 0 && takes(i + 1) || b.is_some_and(|b| participle(b) || pointer(b)));
         if pair || led {
             used[i] = true;
             if let Some(b) = b {
                 used[i + 1] = true;
-                if a == "as" && pointer(b) && i + 2 < words.len() {
+                if a == "as" && pointer(b) && takes(i + 2) {
                     used[i + 2] = true;
                 }
             }
@@ -2677,6 +2696,11 @@ mod tests {
                 "correct-horse-battery-staple",
             ),
             ("password: stored as letmein", "letmein"),
+            ("password: as given Tulip#Harbor94", "Tulip#Harbor94"),
+            ("password: as shown: Hunter2024!", "Hunter2024!"),
+            ("password: as per Tulip#Harbor94", "Tulip#Harbor94"),
+            ("pw: as given, bluebird", "bluebird"),
+            ("password: as seen, letmein", "letmein"),
         ] {
             for s in [
                 crate::Sensitivity::Relaxed,
