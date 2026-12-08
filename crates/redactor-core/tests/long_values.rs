@@ -428,8 +428,8 @@ fn url_password_with_at_and_hash_slash_or_query() {
             "https://u:Synth3ticPw9@host.example.com:8443/me@example.com\n",
             "Synth3ticPw9",
         ),
-        // A real host (a dot, or `localhost`) before the break keeps its `@`; the `@` in the
-        // path is a version or a package, not part of the password.
+        // A real host (a dot, or `localhost`) before the break and a version or a tag after
+        // the later `@`: that `@` names a version of the path, not the end of the password.
         (
             "pip install git+https://deploy:Tulip9Harbor@git.example.com/tools.git@v1.4#egg=tools\n",
             "Tulip9Harbor",
@@ -439,16 +439,29 @@ fn url_password_with_at_and_hash_slash_or_query() {
             "Tulip9Harbor",
         ),
         (
-            "https://u:Tulip9Harbor@host.example.com#user@example.com\n",
+            "pip install git+https://u:Tulip9Harbor@git.example.com/tools.git@3f9c2ab#egg=tools\n",
             "Tulip9Harbor",
         ),
         (
-            "https://u:Tulip9Harbor@a.com/x@b.com/c\n",
+            "pip install git+https://u:Tulip9Harbor@git.example.com/tools.git@main\n",
             "Tulip9Harbor",
         ),
+        // A host after the later `@`: the password holds `@`, a dot and `/`, `?` or `#`.
         (
-            "http://u:Tulip9Harbor@localhost/x@b.example.com/c\n",
-            "Tulip9Harbor",
+            "postgres://app:P@ss.word/2024@db.internal/app\n",
+            "P@ss.word/2024",
+        ),
+        (
+            "mysql://u:Fake@1.5/xyz@db.example.com:3306/app\n",
+            "Fake@1.5/xyz",
+        ),
+        (
+            "https://u:Hunt3r@v2.0#x@git.example.com/repo\n",
+            "Hunt3r@v2.0#x",
+        ),
+        (
+            "redis://u:pw@localhost/0@cache:6379\n",
+            "pw@localhost/0",
         ),
     ] {
         let out = scan(text);
