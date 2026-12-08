@@ -534,14 +534,16 @@ fn technical_word(w: &str) -> bool {
     {
         return true;
     }
-    // A term with a known ending (`utf8mb4`, `Base64Encoded`) or a lowercase word after it
-    // (`sha256-hashed`, `sha512crypt`); a rest with capitals, digits or symbols may be a
-    // password that starts with a term (`Base64Fake!x9`, `scryptMango81`).
+    // A term with a known ending (`utf8mb4`, `Base64Encoded`), a version number (`bcrypt12`,
+    // `mysql8`) or a lowercase word after it (`sha256-hashed`, `sha512crypt`); a rest with
+    // capitals, symbols or letters and digits may be a password that starts with a term
+    // (`Base64Fake!x9`, `scryptMango81`).
     if lexicon::TECH_TERMS.iter().any(|t| {
         t.len() >= 4 && lower.starts_with(t) && {
             let rest = &w[t.len()..];
             let word = rest.strip_prefix(['-', '_']).unwrap_or(rest);
             lexicon::TECH_SUFFIXES.contains(&lower[t.len()..].as_ref())
+                || !rest.is_empty() && rest.bytes().all(|c| c.is_ascii_digit())
                 || word.bytes().filter(u8::is_ascii_lowercase).count() >= 2
                     && word
                         .bytes()
@@ -1476,7 +1478,7 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
                     || !head.bytes().any(|b| b.is_ascii_lowercase()))
             || v[i..].starts_with('(')
                 && args.contains([',', '='])
-                && code_name(head)
+                && call_head(head)
                 && call_args(args);
         let literal_call = if open_end { code_name(head) } else { code_args };
         if opener && closes && head_ok && (!literal || literal_call) {
@@ -1486,17 +1488,38 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
     false
 }
 
+/// The name of a call with keyword or several arguments, as code writes it: a member path or
+/// snake case (`Token.objects.create`, `get_api_key`), a lowercase word (`create`) or
+/// CamelCase (`PasswordField`), all without digits. A word (`Tulip`, `Summer`) or a mix of
+/// letters and digits (`aB3`) is a password's part.
+fn call_head(h: &str) -> bool {
+    let camel = h.starts_with(|c: char| c.is_ascii_uppercase())
+        && h[1..].bytes().any(|c| c.is_ascii_uppercase())
+        && h[1..].bytes().any(|c| c.is_ascii_lowercase());
+    h.contains(['.', '_'])
+        || !h.bytes().any(|c| c.is_ascii_digit())
+            && (h.starts_with(|c: char| c.is_ascii_lowercase()) || camel)
+}
+
+/// A name as an argument: one case (`user_id`, `scope`, `SALT`), not a mix of cases
+/// (`Harbor`, `dE5`).
+fn arg_name(v: &str) -> bool {
+    is_identifier(v)
+        && !(v.bytes().any(|c| c.is_ascii_uppercase()) && v.bytes().any(|c| c.is_ascii_lowercase()))
+}
+
 /// `user_id, salt=SALT`, `max_length=128`: call arguments, each a name, a member path or a
 /// number, bare or after `name=`.
 fn call_args(args: &str) -> bool {
     args.split(',').all(|a| {
         let v = match a.split_once('=') {
-            Some((k, v)) if is_identifier(k.trim()) => v.trim(),
+            Some((k, v)) if arg_name(k.trim()) => v.trim(),
             Some(_) => return false,
             None => a.trim(),
         };
         let n = v.strip_prefix('-').unwrap_or(v);
-        is_identifier(v)
+        arg_name(v)
+            || KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
             || member_path(v).is_some()
             || n.starts_with(|c: char| c.is_ascii_digit())
                 && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
@@ -1672,7 +1695,12 @@ fn prose_like(v: &str) -> bool {
                 || lexicon::FUNCTION_WORDS.contains(&w.as_str())
                 || lexicon_phrase_word(w)
         })
+        // `as discussed, Tulip#Harbor94`: an `as` phrase does not hide a password among it.
         || as_phrase(&words)
+            && !v.split_whitespace().take(9).any(|w| {
+                let w = w.trim_end_matches([',', ';']);
+                looks_like_password(w) || value_score(w) >= 0.5
+            })
 }
 
 /// `as` makes a sentence at the start (`as requested`, `as per email`), before a past
@@ -2603,6 +2631,31 @@ mod tests {
             for s in BALANCED_PARANOID {
                 let out = scrubbed(line, s);
                 assert!(!out.contains(value), "{line:?} at {s:?}: {out:?}");
+            }
+        }
+    }
+
+    /// A phrase with `as` does not hide a password standing among its words, and a password
+    /// shaped like a call is no code; 2.2.0 redacted all of these. Values are fake.
+    #[test]
+    fn passwords_among_as_phrases_and_call_shapes_are_redacted() {
+        for (line, secret) in [
+            ("Password: as discussed, Tulip#Harbor94", "Tulip#Harbor94"),
+            ("password: as above Summer2024!", "Summer2024!"),
+            ("pw: as before, Garden#Lamp77", "Garden#Lamp77"),
+            ("password: same as Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+            ("password: stored as Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+            ("pass=aB3(dE5,fG7)", "dE5,fG7"),
+            ("password=Tulip(Harbor,94)", "Harbor,94"),
+            ("password: Summer(2024, 8)", "Summer"),
+        ] {
+            for s in [
+                crate::Sensitivity::Relaxed,
+                crate::Sensitivity::Balanced,
+                crate::Sensitivity::Paranoid,
+            ] {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(secret), "{line:?} at {s:?}: {out:?}");
             }
         }
     }

@@ -823,6 +823,14 @@ pub(crate) const TECH_TERMS: &[&str] = &[
     "scrypt",
     "hmac-sha256",
     "aes-256-gcm",
+    "rot13",
+    "pkcs7",
+    "pkcs8",
+    "pkcs12",
+    "win32",
+    "win64",
+    "mysql",
+    "postgres",
 ];
 
 /// nsswitch.conf sources (`passwd: files systemd`).
