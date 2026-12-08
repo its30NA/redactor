@@ -823,14 +823,13 @@ pub(crate) const TECH_TERMS: &[&str] = &[
     "scrypt",
     "hmac-sha256",
     "aes-256-gcm",
-    "rot13",
-    "pkcs7",
-    "pkcs8",
-    "pkcs12",
-    "win32",
-    "win64",
-    "mysql",
-    "postgres",
+];
+
+/// More technical words, for a word before prose only (`password: rot13 encoded in the old
+/// config`, `password: mysql8 native auth`). Given as the value in a sentence (`the password
+/// is postgres`), such a word may well be the password, so [`TECH_TERMS`] leaves them out.
+pub(crate) const TECH_WORDS_BEFORE_PROSE: &[&str] = &[
+    "rot13", "pkcs7", "pkcs8", "pkcs12", "win32", "win64", "mysql", "postgres",
 ];
 
 /// nsswitch.conf sources (`passwd: files systemd`).

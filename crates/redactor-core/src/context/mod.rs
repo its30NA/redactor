@@ -527,18 +527,21 @@ fn technical_word(w: &str) -> bool {
     {
         return true;
     }
-    if is_tech_term(w)
-        || w.split(['-', '_'])
-            .filter(|p| !p.is_empty())
-            .all(is_tech_term)
-    {
+    let term = |p: &str| {
+        is_tech_term(p)
+            || lexicon::TECH_WORDS_BEFORE_PROSE.contains(&p.to_ascii_lowercase().as_str())
+    };
+    if term(w) || w.split(['-', '_']).filter(|p| !p.is_empty()).all(term) {
         return true;
     }
     // A term with a known ending (`utf8mb4`, `Base64Encoded`), a version number (`bcrypt12`,
     // `mysql8`) or a lowercase word after it (`sha256-hashed`, `sha512crypt`); a rest with
     // capitals, symbols or letters and digits may be a password that starts with a term
     // (`Base64Fake!x9`, `scryptMango81`).
-    if lexicon::TECH_TERMS.iter().any(|t| {
+    let terms = lexicon::TECH_TERMS
+        .iter()
+        .chain(lexicon::TECH_WORDS_BEFORE_PROSE);
+    if terms.into_iter().any(|t| {
         t.len() >= 4 && lower.starts_with(t) && {
             let rest = &w[t.len()..];
             let word = rest.strip_prefix(['-', '_']).unwrap_or(rest);
@@ -1695,28 +1698,46 @@ fn prose_like(v: &str) -> bool {
                 || lexicon::FUNCTION_WORDS.contains(&w.as_str())
                 || lexicon_phrase_word(w)
         })
-        // `as discussed, Tulip#Harbor94`: an `as` phrase does not hide a password among it.
-        || as_phrase(&words)
-            && !v.split_whitespace().take(9).any(|w| {
-                let w = w.trim_end_matches([',', ';']);
-                looks_like_password(w) || value_score(w) >= 0.5
-            })
+        // `as requested`, `stored as plaintext`; but `as discussed, bluebird` gives a password.
+        || as_rest(&words).is_some_and(|rest| {
+            rest.iter()
+                .all(|w| is_stopword(w) || is_lexicon_word(w) || lexicon_phrase_word(w))
+        })
 }
 
-/// `as` makes a sentence at the start (`as requested`, `as per email`), before a past
-/// participle (`as configured`), `per`, `shown`, `seen`, `written` or `given`, or in one of
-/// [`lexicon::PROSE_PAIRS`] (`same as`). Elsewhere it may be a passphrase's word
-/// (`purple monkey as dishwasher`, `tangled as horse battery`).
-fn as_phrase(words: &[String]) -> bool {
+/// The words of a value left once its `as` phrases are taken out, or `None` without one. A
+/// phrase is `as` at the start with the word after it (`as requested`), `as` before a past
+/// participle (`as configured`), `as` before `per`, `shown`, `seen`, `written` or `given` with
+/// the word after those (`as per email`, `as shown above`), or one of
+/// [`lexicon::PROSE_PAIRS`] (`same as`, `stored as`). Elsewhere `as` may be a passphrase's
+/// word (`purple monkey as dishwasher`, `tangled as horse battery`).
+fn as_rest(words: &[String]) -> Option<Vec<&str>> {
     let participle = |w: &str| w.len() > 4 && w.ends_with("ed");
-    words.first().is_some_and(|w| w == "as")
-        || words.windows(2).any(|p| {
-            let (a, b) = (p[0].as_str(), p[1].as_str());
-            lexicon::PROSE_PAIRS.contains(&(a, b))
-                || a == "as"
-                    && (participle(b)
-                        || matches!(b, "per" | "shown" | "seen" | "written" | "given"))
-        })
+    let pointer = |w: &str| matches!(w, "per" | "shown" | "seen" | "written" | "given");
+    let mut used = vec![false; words.len()];
+    for i in 0..words.len() {
+        let a = words[i].as_str();
+        let b = words.get(i + 1).map(String::as_str);
+        let pair = b.is_some_and(|b| lexicon::PROSE_PAIRS.contains(&(a, b)));
+        let led = a == "as" && (i == 0 || b.is_some_and(|b| participle(b) || pointer(b)));
+        if pair || led {
+            used[i] = true;
+            if let Some(b) = b {
+                used[i + 1] = true;
+                if a == "as" && pointer(b) && i + 2 < words.len() {
+                    used[i + 2] = true;
+                }
+            }
+        }
+    }
+    used.contains(&true).then(|| {
+        words
+            .iter()
+            .zip(&used)
+            .filter(|(_, &u)| !u)
+            .map(|(w, _)| w.as_str())
+            .collect()
+    })
 }
 
 /// Ends with sentence punctuation; a last word with digits (`Hello World 123!`) ends a
@@ -2648,12 +2669,46 @@ mod tests {
             ("pass=aB3(dE5,fG7)", "dE5,fG7"),
             ("password=Tulip(Harbor,94)", "Harbor,94"),
             ("password: Summer(2024, 8)", "Summer"),
+            ("pw: as discussed, bluebird", "bluebird"),
+            ("password: as before, letmein", "letmein"),
+            ("password: as usual, Sommerwiese", "Sommerwiese"),
+            (
+                "password: correct-horse-battery-staple, same as before",
+                "correct-horse-battery-staple",
+            ),
+            ("password: stored as letmein", "letmein"),
         ] {
             for s in [
                 crate::Sensitivity::Relaxed,
                 crate::Sensitivity::Balanced,
                 crate::Sensitivity::Paranoid,
             ] {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(secret), "{line:?} at {s:?}: {out:?}");
+            }
+        }
+    }
+
+    /// A password that is also a technical word (`postgres`, `rot13`) is still one when a
+    /// sentence gives it; 2.2.0 redacted these at the levels named. Values are fake.
+    #[test]
+    fn technical_word_given_as_the_password_is_redacted() {
+        use crate::Sensitivity::{Balanced, Paranoid};
+        for (line, secret, levels) in [
+            (
+                "the default password is postgres",
+                "postgres",
+                &[Paranoid][..],
+            ),
+            ("the password is rot13", "rot13", &[Balanced, Paranoid][..]),
+            (
+                "the password is pkcs12",
+                "pkcs12",
+                &[Balanced, Paranoid][..],
+            ),
+            ("password is win32", "win32", &[Balanced, Paranoid][..]),
+        ] {
+            for &s in levels {
                 let out = scrubbed(line, s);
                 assert!(!out.contains(secret), "{line:?} at {s:?}: {out:?}");
             }
