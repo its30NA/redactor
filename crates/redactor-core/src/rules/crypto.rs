@@ -282,38 +282,69 @@ enum Piece {
 /// Where a body with no END marker ends when it is written as quoted pieces: Python or JS
 /// string concatenation (`"…\n"` per line, `+` between them) or a JSON array of lines
 /// (`["-----BEGIN …", "…", "…"]`). Each piece is base64 only, closed by its quote (or an
-/// escaped line end), [`MIN_BODY_LINE`] characters or more but the last; the first other
-/// text ends it. `None` without a quote or with fewer than [`MIN_BODY`] base64 characters,
-/// so a quoted BEGIN marker named in prose gives no block.
+/// escaped line end), and as long as the first one, which has [`MIN_BODY_LINE`] characters
+/// or more; a shorter piece is the last one when no other quoted piece follows it. A longer
+/// piece, a blank line or any other text ends the body. `None` without a quote or with
+/// fewer than [`MIN_BODY`] base64 characters, so a quoted BEGIN marker named in prose gives
+/// no block.
 fn quoted_body(body: &str) -> Option<usize> {
     let s = body.as_bytes();
-    let (mut i, mut b64, mut end, mut quoted) = (0, 0, 0, false);
-    loop {
-        // Between pieces: quotes, commas, `+`, blanks, line ends and escaped line ends.
+    // Past the quotes, commas, `+`, blanks and (escaped) line ends at `i`: where the next
+    // piece starts, whether it is one (base64 right after a quote), and whether a blank line
+    // came first.
+    let gap = |mut i: usize| {
+        let mut lines = 0;
         loop {
             match s.get(i) {
                 Some(b'\\') if matches!(s.get(i + 1), Some(b'n' | b'r')) => i += 2,
-                Some(&c) if c.is_ascii_whitespace() || b",+".contains(&c) => i += 1,
-                Some(b'"' | b'\'') => {
-                    quoted = true;
+                Some(b'\n') => {
+                    lines += 1;
                     i += 1;
                 }
-                _ => break,
+                Some(&c) if c.is_ascii_whitespace() || b",+\"'".contains(&c) => i += 1,
+                Some(&c) => {
+                    let piece = i > 0
+                        && matches!(s[i - 1], b'"' | b'\'')
+                        && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                    return (i, piece, lines > 1);
+                }
+                None => return (i, false, lines > 1),
             }
         }
+    };
+    let (mut i, mut b64, mut end, mut first) = (0, 0, 0, 0);
+    loop {
+        let (at, quote, blank) = gap(i);
+        if !quote || blank && first > 0 {
+            break;
+        }
+        i = at;
         let run = s[i..]
             .iter()
             .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
             .count();
         let closed = matches!(s.get(i + run), Some(b'"' | b'\'' | b'\\'));
-        let word = run > 0 && s[i..i + run].iter().all(u8::is_ascii_lowercase);
-        if !quoted || run == 0 || !closed || run < MIN_BODY_LINE && word {
+        if run == 0 || !closed {
+            break;
+        }
+        if first == 0 {
+            if run < MIN_BODY_LINE {
+                break;
+            }
+            first = run;
+        }
+        if run > first {
+            break;
+        }
+        // A shorter piece ends the key only when no quoted piece follows it.
+        let last = run < first;
+        if last && gap(i + run).1 && !s[i..i + run].ends_with(b"=") {
             break;
         }
         b64 += s[i..i + run].iter().filter(|&&c| c != b'=').count();
         end = i + run;
         i = end;
-        if run < MIN_BODY_LINE {
+        if last {
             break;
         }
     }

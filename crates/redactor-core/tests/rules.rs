@@ -984,6 +984,33 @@ fn truncated_pem_in_quoted_pieces_is_covered() {
             assert_eq!(out, want, "{s:?} {text:?}");
         }
     }
+    // A shorter last piece is the key's last line when no string follows it.
+    let short = g.from(B64, 20);
+    for text in [
+        format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{short}\"]\n"),
+        format!("key = (\"-----BEGIN PRIVATE KEY-----\\n\"\n  \"{a}\\n\"\n  \"{b}\\n\"\n  \"{short}\\n\"\n)\n"),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(!out.contains(&short) && !out.contains(&a), "{text:?}: {out:?}");
+    }
+    // Strings after the key that are no key lines stay: a shorter string with more strings
+    // after it, a longer one, and strings after a blank line.
+    for (text, want) in [
+        (
+            format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}\", \"deploymentServiceAccount2024\", \"AdminUserForProd\", \"Bob\"]\n"),
+            "[\"[REDACTED: Private Key]\", \"deploymentServiceAccount2024\", \"AdminUserForProd\", \"Bob\"]\n".to_string(),
+        ),
+        (
+            format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}{a}\"]\n"),
+            format!("[\"[REDACTED: Private Key]\", \"{c}{a}\"]\n"),
+        ),
+        (
+            format!("key = (\"-----BEGIN RSA PRIVATE KEY-----\\n\"\n       \"{a}\\n\"\n       \"{b}\\n\"\n\n       \"UnrelatedLongStringIdentifierAbc\"\n       \"AnotherUnrelatedLongStringXyz\")\n"),
+            "key = (\"[REDACTED: Private Key]\\n\"\n\n       \"UnrelatedLongStringIdentifierAbc\"\n       \"AnotherUnrelatedLongStringXyz\")\n".to_string(),
+        ),
+    ] {
+        assert_eq!(private_key_output(&text, Sensitivity::Relaxed), want, "{text:?}");
+    }
     let prose = "The header \"-----BEGIN RSA PRIVATE KEY-----\" is the old format, and \"-----BEGIN PRIVATE KEY-----\" the new one.\n";
     assert_eq!(private_key_output(prose, Sensitivity::Paranoid), prose);
 }
