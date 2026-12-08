@@ -463,6 +463,28 @@ fn url_password_with_at_and_hash_slash_or_query() {
             "redis://u:pw@localhost/0@cache:6379\n",
             "pw@localhost/0",
         ),
+        // A port after the later `@` makes it a host, whatever its name.
+        (
+            "mysql://app:Fake@pw.x/7@dev:3306/app\n",
+            "Fake@pw.x/7",
+        ),
+        (
+            "postgres://u:P@ss.x/y@10.0.0.1/db\n",
+            "P@ss.x/y",
+        ),
+        // A branch or tag name after the later `@` (no dot, no port) is the path's.
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@feature-login\n",
+            "FAKEpw123",
+        ),
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@my_branch\n",
+            "FAKEpw123",
+        ),
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@release-1.2\n",
+            "FAKEpw123",
+        ),
     ] {
         let out = scan(text);
         let got: Vec<&str> = out

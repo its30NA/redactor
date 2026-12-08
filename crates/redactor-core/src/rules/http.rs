@@ -327,10 +327,11 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
         // `P@ssw0rd#2024@db`: an `@` in a password that goes on past `/`, `?` or `#`. The
         // later `@` ends it when one short segment (no `/`, `?`, `#`, `=`, `&`) leads to it
         // and the host before the break has no port; `host/@scope` and `host/?a=b@c` are
-        // the URL's own. So is the later `@` when a real host (a dot or `localhost`) comes
-        // before the break and a version or a tag after that `@`
-        // (`git.example.com/tools.git@v1.4`, `unpkg.com/react@18`): taking it would make the
-        // value `PW@host/…`, and the password's other copies would stay.
+        // the URL's own. When a real host (a dot or `localhost`) comes before the break, the
+        // later `@` ends the password only when a host follows it (`P@ss.word/2024@db.internal`,
+        // `Fake@pw.x/7@dev:3306`); a version, tag or branch there is the path's
+        // (`git.example.com/tools.git@v1.4`, `unpkg.com/react@18`, `repo.git@feature-login`),
+        // and taking it would make the value `PW@host/…` and leave the password's copies.
         let ported = |h: &[u8]| {
             h.iter()
                 .rposition(|&c| c == b':')
@@ -348,7 +349,9 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
                 .find(|&i| b[i] == b'@' && host(b[i + 1]) && host_ends(i, wide));
             if let Some(later) = later {
                 let te = (later + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
-                if !(real(before) && version_ref(&rest[later + 1..te])) {
+                let port =
+                    b.get(te) == Some(&b':') && b.get(te + 1).is_some_and(u8::is_ascii_digit);
+                if !real(before) || port || host_name(&rest[later + 1..te]) {
                     return Some((ss, ss + later, ss + later + 1));
                 }
             }
@@ -368,34 +371,22 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
     host_ends(at, wide).then_some((ss, ss + at, ss + at + 1))
 }
 
-/// A version or a tag after `@` in a URL path: `18`, `v1.4`, `2.0.1-rc1`, a commit id
-/// (`3f9c2ab`) or a branch or dist-tag name (`main`, `latest`).
-fn version_ref(t: &str) -> bool {
-    let t = t.to_ascii_lowercase();
-    let head = t.split('-').next().unwrap_or("");
-    let num = head.strip_prefix('v').unwrap_or(head);
-    let version = num.starts_with(|c: char| c.is_ascii_digit())
-        && num.bytes().all(|c| c.is_ascii_digit() || c == b'.');
-    let commit = (7..=40).contains(&t.len())
-        && t.bytes().all(|c| c.is_ascii_hexdigit())
-        && t.bytes().any(|c| c.is_ascii_digit());
-    let named = matches!(
-        t.as_str(),
-        "latest"
-            | "main"
-            | "master"
-            | "stable"
-            | "next"
-            | "head"
-            | "dev"
-            | "develop"
-            | "beta"
-            | "alpha"
-            | "canary"
-            | "trunk"
-            | "release"
-    );
-    version || commit || named
+/// A host after `@` in a URL: `localhost`, an IPv4 address, or a dotted name whose last part
+/// starts with a letter (`db.internal`, `git.example.com`). A version (`v1.4`, `release-1.2`)
+/// or a branch (`main`, `feature-login`) is none.
+fn host_name(t: &str) -> bool {
+    let parts: Vec<&str> = t.split('.').collect();
+    let ipv4 = parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|c| c.is_ascii_digit()));
+    t.eq_ignore_ascii_case("localhost")
+        || ipv4
+        || parts.len() >= 2
+            && parts.iter().all(|p| !p.is_empty())
+            && parts
+                .last()
+                .is_some_and(|p| p.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
 /// A Docker `"auth"` is base64 of `user:password`; a raw random token there counts too.
