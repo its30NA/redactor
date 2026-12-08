@@ -221,6 +221,7 @@ read the output before you send it. Fixes are tracked in the [roadmap](ROADMAP.m
 | `mysql -u root -pROOTPASS` | kept | kept | An all-capital, letters-only value after `-p` reads as a placeholder from usage text (`-pPASSWORD`). |
 | `DB_PASSWORD='$DB_PASS'` | kept | kept | A `$` plus an all-capital name reads as a variable reference, also in single quotes (Docker Compose expands it there). Mixed case such as `'$ummer2024'` is redacted. |
 | `password: C o b a l t - t r e e 4 8 2 1` | kept | kept | Measured with 2.2.0. A value spelled out with a space after each character is read as separate one-letter words. Reading such a run as one value would also redact lines like `password: a b c` in docs, and nobody pastes a real password spaced out by accident. |
+| `mysql://root:CbxP!Qv@db/x@y`, then `CbxP!Qv` on another line | copy kept | copy kept | Measured with 2.2.1. When the path of a database URL holds another `@`, the password is read up to that `@` (`CbxP!Qv@db/x`), the way a password that itself holds `@` and `/` is read (`P@ss.word/2024@db/app`). The URL shows nothing of it, but a copy of the bare password elsewhere in the text is not matched. |
 
 ## macOS and Linux (preview): what is different
 
