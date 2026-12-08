@@ -534,13 +534,19 @@ fn technical_word(w: &str) -> bool {
     {
         return true;
     }
-    // A term with a known ending (`utf8mb4`, `Base64Encoded`); any other rest may be a
+    // A term with a known ending (`utf8mb4`, `Base64Encoded`) or a lowercase word after it
+    // (`sha256-hashed`, `sha512crypt`); a rest with capitals, digits or symbols may be a
     // password that starts with a term (`Base64Fake!x9`, `scryptMango81`).
     if lexicon::TECH_TERMS.iter().any(|t| {
-        t.len() >= 4
-            && lower
-                .strip_prefix(t)
-                .is_some_and(|r| lexicon::TECH_SUFFIXES.contains(&r))
+        t.len() >= 4 && lower.starts_with(t) && {
+            let rest = &w[t.len()..];
+            let word = rest.strip_prefix(['-', '_']).unwrap_or(rest);
+            lexicon::TECH_SUFFIXES.contains(&lower[t.len()..].as_ref())
+                || word.bytes().filter(u8::is_ascii_lowercase).count() >= 2
+                    && word
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c == b'-' || c == b'_')
+        }
     }) {
         return true;
     }
@@ -1669,10 +1675,10 @@ fn prose_like(v: &str) -> bool {
         || as_phrase(&words)
 }
 
-/// `as` makes a sentence at the start (`as requested`, `as per email`), next to a past
-/// participle (`stored as plaintext`, `as configured`), before `per`, `shown`, `seen`,
-/// `written` or `given`, or in one of [`lexicon::PROSE_PAIRS`] (`same as`). Elsewhere it may
-/// be a passphrase's word (`purple monkey as dishwasher`).
+/// `as` makes a sentence at the start (`as requested`, `as per email`), before a past
+/// participle (`as configured`), `per`, `shown`, `seen`, `written` or `given`, or in one of
+/// [`lexicon::PROSE_PAIRS`] (`same as`). Elsewhere it may be a passphrase's word
+/// (`purple monkey as dishwasher`, `tangled as horse battery`).
 fn as_phrase(words: &[String]) -> bool {
     let participle = |w: &str| w.len() > 4 && w.ends_with("ed");
     words.first().is_some_and(|w| w == "as")
@@ -1682,7 +1688,6 @@ fn as_phrase(words: &[String]) -> bool {
                 || a == "as"
                     && (participle(b)
                         || matches!(b, "per" | "shown" | "seen" | "written" | "given"))
-                || b == "as" && participle(a)
         })
 }
 
@@ -2589,6 +2594,11 @@ mod tests {
                 "purple monkey as dishwasher",
             ),
             ("passphrase: tiger as lamp river", "tiger as lamp river"),
+            (
+                "password: tangled as horse battery",
+                "tangled as horse battery",
+            ),
+            ("password: speed as orange river", "speed as orange river"),
         ] {
             for s in BALANCED_PARANOID {
                 let out = scrubbed(line, s);

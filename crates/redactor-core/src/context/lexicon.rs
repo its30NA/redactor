@@ -933,6 +933,16 @@ pub(crate) const PROSE_PAIRS: &[(&str, &str)] = &[
     ("as", "discussed"),
     ("as", "usual"),
     ("as", "agreed"),
+    // how a secret is kept: `stored as plaintext`, `saved as cleartext`
+    ("stored", "as"),
+    ("saved", "as"),
+    ("kept", "as"),
+    ("sent", "as"),
+    ("encoded", "as"),
+    ("hashed", "as"),
+    ("as", "plaintext"),
+    ("as", "cleartext"),
+    ("as", "plain"),
 ];
 
 /// Articles, pronouns, prepositions and auxiliaries: a multi-word value holding one is a
