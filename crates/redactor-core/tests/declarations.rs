@@ -195,4 +195,23 @@ fn bare_word_after_a_type_is_still_a_value() {
         assert_redacted(&text, PW);
     }
     assert_redacted("    password: str = Kq9mZ7Lp2xWq\n", "Kq9mZ7Lp2xWq");
+    // Weak passwords are no names: a capital with digits, digits at the end, capitalised words.
+    for (text, v) in [
+        ("    password: str = Passw0rd\n", "Passw0rd"),
+        ("    password: str = Summer2024\n", "Summer2024"),
+        ("    password: str = hunter2\n", "hunter2"),
+        ("    password: str = letmein123  # dev only\n", "letmein123"),
+        (
+            "    password: str = Correct_Horse_Battery_Staple\n",
+            "Correct_Horse_Battery_Staple",
+        ),
+        ("    secret_key: str = changeme123\n", "changeme123"),
+    ] {
+        assert_redacted(text, v);
+    }
+    assert_redacted_at(
+        "\tvar password string = Autumn2023\n",
+        "Autumn2023",
+        Sensitivity::Balanced,
+    );
 }

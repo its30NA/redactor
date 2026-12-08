@@ -2196,9 +2196,9 @@ fn typed_assign(text: &str, p: usize, code: bool) -> Option<usize> {
 
 /// The value after a type annotation's `=` (at `eq`) reads as code: a quoted literal, a
 /// keyword (`None`, `null`), an expression (`Field(default=None)`, `os.getenv("X")`) or a
-/// name that is not random (`MISSING`, `API_KEY`, `token_value`). A bare value that is none
-/// of these (`password: string = Tulip-Harbor-94`, not valid code; `Kq9mZ7Lp2xWq`) is read
-/// as before, with the annotation as part of the line.
+/// name shaped like code and not random (`MISSING`, `API_KEY`, `token_value`). A bare value
+/// that is none of these (`Tulip-Harbor-94`, not valid code; `Summer2024`; `Kq9mZ7Lp2xWq`)
+/// is read as before, with the annotation as part of the line.
 fn typed_value(text: &str, eq: usize) -> bool {
     let v = skip_blank(text, eq + 1);
     let v = &text[v..line_end(text, v)];
@@ -2210,13 +2210,24 @@ fn typed_value(text: &str, eq: usize) -> bool {
         .map_or(v, |i| &v[..i])
         .trim_end();
     let v = v.strip_suffix(';').unwrap_or(v);
-    let name = v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && v.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+    // A name shaped like code: a constant (`MISSING`, `API_KEY`), lower case without digits
+    // (`token_value`, `getpass`), or a dotted path. `Summer2024`, `hunter2` and
+    // `Correct_Horse_Battery_Staple` are shaped like passwords.
+    let ident = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    };
+    let constant = ident(v)
+        && v.bytes().any(|c| c.is_ascii_uppercase())
+        && !v.bytes().any(|c| c.is_ascii_lowercase());
+    let lower = ident(v)
+        && v.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && !v.bytes().any(|c| c.is_ascii_digit());
+    let dotted = v.contains('.') && v.split('.').all(ident);
     v.starts_with(['"', '\'', '`'])
         || super::KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
         || super::is_expression(v)
-        || name && super::value_score(v) < 0.5
+        || (constant || lower || dotted) && super::value_score(v) < 0.5
 }
 
 fn skip_blank(text: &str, mut p: usize) -> usize {
