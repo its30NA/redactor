@@ -457,14 +457,29 @@ fn unterminated_body(body: &str) -> Option<usize> {
         let Some(at) = next else { break };
         let (st, e, n) = pem_line(s, at);
         if st == e {
-            // A full line, or a short last one with a digit, `+`, `/` or `=` (`thanks` is none).
+            // A full line, or a short last one with a digit, `+`, `/` or `=` (`thanks` is none),
+            // or 12+ characters with a digit or an inner capital before a cut mark
+            // (`AbCdEfGhIjKl...`; `Anyway...` and `Unfortunately...` are none).
             let full = n.is_some_and(|m| {
                 let (st, e, _) = pem_line(s, m);
-                let l = &s[st..e];
+                let line = &s[st..e];
+                let b64 = line
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+                    .count();
+                let (l, rest) = line.split_at(b64);
+                let marked = !rest.is_empty()
+                    && CUT_MARKS
+                        .iter()
+                        .any(|m| rest[blanks(rest)..].starts_with(m.as_bytes()));
                 !l.is_empty()
-                    && l.iter()
-                        .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+                    && (rest.is_empty() || marked)
                     && (l.len() >= MIN_BODY_LINE
+                        || marked
+                            && l.len() >= 12
+                            && l[1..]
+                                .iter()
+                                .any(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
                         || l.iter().any(|c| c.is_ascii_digit() || b"+/=".contains(c)))
             });
             if full && took {

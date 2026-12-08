@@ -1091,6 +1091,22 @@ fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
     let text = format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{last}\n\nthanks\n");
     let out = private_key_output(&text, Sensitivity::Relaxed);
     assert!(!out.contains(&last) && out.ends_with("thanks\n"), "{out:?}");
+    // Double-spaced with a cut mark on the last line; words with a mark after it stay.
+    for marked in [format!("{part}..."), format!("{}...", g.from(B64, 12))] {
+        let text =
+            format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{marked}\n\nAnyway...\n");
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced] {
+            let out = private_key_output(&text, s);
+            let raw = marked.trim_end_matches('.');
+            assert!(
+                !out.contains(raw) && out.ends_with("Anyway...\n"),
+                "{out:?}"
+            );
+        }
+    }
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\nUnfortunately...\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(out.ends_with("]\n\nUnfortunately...\n"), "{out:?}");
     // Quoted pieces where a line starts with `+` (one line in 64 does).
     let plus = format!("+{}", g.from(B64, 63));
     for text in [
