@@ -187,9 +187,10 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     // word (`Kundenübersicht`, `Zugänge`). Chinese, Japanese, Korean and Thai do not space
     // their words, so a run after their letters is judged.
     // Only the glued word parts are skipped: up to the first `/`, `_`, `-` or `.` after a
-    // word glued at the start, from the last one before a word glued at the end. Each part
-    // between separators is then judged on its own (`Zugänge/Zq81mXv0pLr3TfK9wQe2Lm`,
-    // `Zq81mXv0pLr3TfK9wQe2Lm-Verträge.pdf`), and a part that reads as words and numbers
+    // word glued at the start, from the last one before a word glued at the end. Each folder
+    // (part between `/`) is then judged on its own (`Zugänge/Zq81mXv0pLr3TfK9wQe2Lm`,
+    // `Zq81mXv0pLr3TfK9wQe2Lm-Verträge.pdf`, `Verträge/EaB3_xY9-Kq2mPz7LwR4tN8`), and a part
+    // that reads as words and numbers
     // (`Abrechnungsdaten2024`) or is written in CamelCase (`BaoCaoThang10Nam2024`) is the
     // path's.
     let left = text[..s].chars().next_back().is_some_and(spaced_letter);
@@ -211,7 +212,7 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
             return None;
         };
         let mut at = ns;
-        for part in text[ns..ne.max(ns)].split(sep) {
+        for part in text[ns..ne.max(ns)].split('/') {
             let (ps, pe) = (at, at + part.len());
             at = pe + 1;
             if part.is_empty() || crate::rules::readable_query_value(part) || camel_words(part) {
