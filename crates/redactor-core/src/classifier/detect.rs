@@ -163,10 +163,37 @@ fn judge(text: &str, s: usize, e: usize) -> Option<Candidate> {
     // Glued to a letter of a script that spaces its words: the run is the ASCII part of a
     // word (`Kundenübersicht`, `Zugänge`). Chinese, Japanese, Korean and Thai do not space
     // their words, so a run after their letters is judged.
-    if text[..s].chars().next_back().is_some_and(spaced_letter)
-        || text[e..].chars().next().is_some_and(spaced_letter)
-    {
+    // After such a word only its part is skipped: past the first `/`, `_`, `-` or `.` (and
+    // before the last one when a word is glued at the end too), the rest of the run is judged
+    // on its own (`Zugänge/Zq81mXv0pLr3TfK9wQe2Lm`). A run glued only at its end
+    // (`DuAn/BaoCaoThang10Nam2024/KhachHangMoiQ3tổng`) is a path of words.
+    let left = text[..s].chars().next_back().is_some_and(spaced_letter);
+    let right = text[e..].chars().next().is_some_and(spaced_letter);
+    if right && !left {
         return None;
+    }
+    if left {
+        let run = &text[s..e];
+        let sep = |c: char| matches!(c, '/' | '_' | '-' | '.');
+        let ns = if left {
+            run.find(sep).map(|i| s + i + 1)
+        } else {
+            Some(s)
+        };
+        let ne = if right {
+            run.rfind(sep).map(|i| s + i)
+        } else {
+            Some(e)
+        };
+        // A readable rest (`Abrechnungsdaten2024`, a word and a year) is the path's too.
+        return match (ns, ne) {
+            (Some(ns), Some(ne))
+                if ns < ne && !crate::rules::readable_query_value(&text[ns..ne]) =>
+            {
+                judge(text, ns, ne)
+            }
+            _ => None,
+        };
     }
     let tok = &text[s..e.min(s + MAX_RUN)];
     let lower = tok.to_ascii_lowercase();
