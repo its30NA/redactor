@@ -224,6 +224,9 @@ impl PemDetector {
 const MIN_BODY: usize = 64;
 /// Shortest body line; only the last one may be shorter.
 const MIN_BODY_LINE: usize = 16;
+/// What marks a key's last line as cut off: `MIIE...`, `MIIE…`, `MIIE [truncated]`,
+/// `MIIE <snip>`, `MIIE (rest omitted)`.
+const CUT_MARKS: [&str; 5] = ["...", "\u{2026}", "[", "<", "("];
 /// Most `Name: value` lines read between the BEGIN marker and the body.
 const MAX_HEADER_LINES: usize = 8;
 
@@ -323,7 +326,12 @@ fn quoted_body(body: &str) -> Option<usize> {
             .iter()
             .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
             .count();
-        let closed = matches!(s.get(i + run), Some(b'"' | b'\'' | b'\\'));
+        // A cut mark inside the quote (`"MIIE..."`, `"MIIE… [truncated]"`) ends the key there.
+        let after = &s[i + run..];
+        let cut = CUT_MARKS
+            .iter()
+            .any(|m| after[blanks(after)..].starts_with(m.as_bytes()));
+        let closed = matches!(s.get(i + run), Some(b'"' | b'\'' | b'\\')) || cut;
         if run == 0 || !closed {
             break;
         }
@@ -339,12 +347,12 @@ fn quoted_body(body: &str) -> Option<usize> {
         // A shorter piece is the key's last line when no quoted piece follows it, or when it
         // reads as key data (`=` at the end, `+` or `/`, random); a name (`AdminUserForProd`)
         // in the strings after a key is none.
-        let last = run < first;
+        let last = run < first || cut;
         let piece = &body[i..i + run];
         let data = piece.ends_with('=')
             || piece.contains(['+', '/'])
             || crate::context::value_score(piece) >= 0.5;
-        if last && gap(i + run, true).1 && !data {
+        if last && !cut && gap(i + run, true).1 && !data {
             break;
         }
         b64 += s[i..i + run].iter().filter(|&&c| c != b'=').count();
@@ -378,12 +386,9 @@ fn unterminated_body(body: &str) -> Option<usize> {
         let closed = matches!(tail.first(), Some(b'"' | b'\'')) || tail.starts_with(b"\\\"");
         // A last line marked as cut (`MIIE...`, `MIIE… [truncated]`, `MIIE <snip>`), or a full
         // line of base64 with any text after it, still ends in key data.
-        let cut = {
-            let t = &tail[blanks(tail)..];
-            ["...", "\u{2026}", "[", "<", "("]
-                .iter()
-                .any(|m| t.starts_with(m.as_bytes()))
-        };
+        let cut = CUT_MARKS
+            .iter()
+            .any(|m| tail[blanks(tail)..].starts_with(m.as_bytes()));
         let marked = !tail.is_empty() && !closed && (cut || run >= MIN_BODY_LINE);
         if run == 0 || !(tail.is_empty() || closed || marked) {
             return Piece::Stop;
@@ -431,8 +436,8 @@ fn unterminated_body(body: &str) -> Option<usize> {
             }
         }
     }
-    // One blank line inside the body, when a full line of base64 follows it.
-    let mut blank = true;
+    // A blank line inside the body, when a full line of base64 follows it (a key pasted
+    // double-spaced from a mail); two blank lines end it.
     let mut took = st < e && piece != Piece::Stop;
     while piece == Piece::More {
         let Some(at) = next else { break };
@@ -445,8 +450,7 @@ fn unterminated_body(body: &str) -> Option<usize> {
                         .iter()
                         .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
             });
-            if blank && full && took {
-                blank = false;
+            if full && took {
                 next = n;
                 continue;
             }

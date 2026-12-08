@@ -1069,6 +1069,30 @@ fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
     let text = format!("-----BEGIN RSA PRIVATE KEY-----\n{a}\n\n{b}\nthanks\n");
     let out = private_key_output(&text, Sensitivity::Relaxed);
     assert!(!out.contains(&b) && out.ends_with("]\nthanks\n"), "{out:?}");
+    // Double-spaced, as pasted from a mail: a blank line between every line.
+    let c = g.from(B64, 64);
+    let text =
+        format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{c}\n\n{part}\n\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(
+        [&a, &b, &c, &part]
+            .iter()
+            .all(|v| !out.contains(v.as_str()))
+            && out.ends_with("thanks\n"),
+        "{out:?}"
+    );
+    // Quoted pieces with the cut mark inside the last quote.
+    for tail in ["...", "\u{2026}", " [truncated]"] {
+        for p in [&part, &short] {
+            for text in [
+                format!("KEY = [\"-----BEGIN OPENSSH PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{p}{tail}\"]\n"),
+                format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{p}{tail}\\n\";\n"),
+            ] {
+                let out = private_key_output(&text, Sensitivity::Relaxed);
+                assert!(!out.contains(p.as_str()) && !out.contains(&a), "{text:?}: {out:?}");
+            }
+        }
+    }
 }
 
 /// A JSON or C escape (`\n`, `\t`) or an ANSI colour code glued before a token is a
