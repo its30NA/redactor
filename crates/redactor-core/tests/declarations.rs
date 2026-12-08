@@ -147,6 +147,13 @@ fn type_annotations_without_a_value_stay_untouched() {
         "    password: str = None",
         "    password: str = DEFAULT_PASSWORD",
         "    password: SecretStr = os.environ[\"DB_PASSWORD\"]",
+        "    password: str = MISSING",
+        "    api_key: str = API_KEY",
+        "    secret_key: str = SECRET_KEY  # set in prod",
+        "    password: str = DEFAULT",
+        "    password: str = getpass",
+        "    token: str = token_value",
+        "    password: str = PLACEHOLDER",
         "if password: string == other {",
     ] {
         assert_untouched(text);
@@ -177,7 +184,8 @@ fn doubled_single_quote_stays_inside_the_value() {
 }
 
 /// A bare word after a type's `=` that is no code (`password: string = Tulip-Harbor-91`) is
-/// still a value, as it was before the type annotation was read.
+/// still a value, as it was before the type annotation was read; so is a random one that is
+/// shaped like a name (`Kq9mZ7Lp2xWq`).
 #[test]
 fn bare_word_after_a_type_is_still_a_value() {
     for text in [
@@ -186,4 +194,5 @@ fn bare_word_after_a_type_is_still_a_value() {
     ] {
         assert_redacted(&text, PW);
     }
+    assert_redacted("    password: str = Kq9mZ7Lp2xWq\n", "Kq9mZ7Lp2xWq");
 }

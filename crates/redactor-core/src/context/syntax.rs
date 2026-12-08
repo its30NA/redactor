@@ -2195,16 +2195,28 @@ fn typed_assign(text: &str, p: usize, code: bool) -> Option<usize> {
 }
 
 /// The value after a type annotation's `=` (at `eq`) reads as code: a quoted literal, a
-/// keyword (`None`, `null`) or an expression (`Field(default=None)`, `os.getenv("X")`). A
-/// bare word that is none of these (`password: string = Tulip-Harbor-94`, not valid code)
-/// is read as before, with the annotation as part of the line.
+/// keyword (`None`, `null`), an expression (`Field(default=None)`, `os.getenv("X")`) or a
+/// name that is not random (`MISSING`, `API_KEY`, `token_value`). A bare value that is none
+/// of these (`password: string = Tulip-Harbor-94`, not valid code; `Kq9mZ7Lp2xWq`) is read
+/// as before, with the annotation as part of the line.
 fn typed_value(text: &str, eq: usize) -> bool {
     let v = skip_blank(text, eq + 1);
-    let v = text[v..line_end(text, v)].trim_end();
+    let v = &text[v..line_end(text, v)];
+    // A trailing comment is no part of the value: `SECRET_KEY  # set in prod`.
+    let v = [" #", " //"]
+        .iter()
+        .filter_map(|c| v.find(c))
+        .min()
+        .map_or(v, |i| &v[..i])
+        .trim_end();
     let v = v.strip_suffix(';').unwrap_or(v);
+    let name = v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
     v.starts_with(['"', '\'', '`'])
         || super::KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
         || super::is_expression(v)
+        || name && super::value_score(v) < 0.5
 }
 
 fn skip_blank(text: &str, mut p: usize) -> usize {
