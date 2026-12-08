@@ -376,7 +376,16 @@ fn unterminated_body(body: &str) -> Option<usize> {
             .count();
         let tail = &l[run..];
         let closed = matches!(tail.first(), Some(b'"' | b'\'')) || tail.starts_with(b"\\\"");
-        if run == 0 || !(tail.is_empty() || closed) {
+        // A last line marked as cut (`MIIE...`, `MIIE… [truncated]`, `MIIE <snip>`), or a full
+        // line of base64 with any text after it, still ends in key data.
+        let cut = {
+            let t = &tail[blanks(tail)..];
+            ["...", "\u{2026}", "[", "<", "("]
+                .iter()
+                .any(|m| t.starts_with(m.as_bytes()))
+        };
+        let marked = !tail.is_empty() && !closed && (cut || run >= MIN_BODY_LINE);
+        if run == 0 || !(tail.is_empty() || closed || marked) {
             return Piece::Stop;
         }
         // A short word on the line after a cut-off key (`thanks`) is the user's.
@@ -386,7 +395,7 @@ fn unterminated_body(body: &str) -> Option<usize> {
         }
         b64 += l[..run].iter().filter(|&&c| c != b'=').count();
         end = st + run;
-        if closed || run < MIN_BODY_LINE {
+        if closed || marked || run < MIN_BODY_LINE {
             Piece::Last
         } else {
             Piece::More
@@ -422,13 +431,29 @@ fn unterminated_body(body: &str) -> Option<usize> {
             }
         }
     }
+    // One blank line inside the body, when a full line of base64 follows it.
+    let mut blank = true;
+    let mut took = st < e && piece != Piece::Stop;
     while piece == Piece::More {
         let Some(at) = next else { break };
         let (st, e, n) = pem_line(s, at);
         if st == e {
+            let full = n.is_some_and(|m| {
+                let (st, e, _) = pem_line(s, m);
+                e - st >= MIN_BODY_LINE
+                    && s[st..e]
+                        .iter()
+                        .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+            });
+            if blank && full && took {
+                blank = false;
+                next = n;
+                continue;
+            }
             break;
         }
         piece = take(st, e);
+        took |= piece != Piece::Stop;
         next = n;
     }
     (b64 >= MIN_BODY).then_some(end)

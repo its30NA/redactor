@@ -1037,6 +1037,40 @@ fn truncated_pem_in_quoted_pieces_is_covered() {
     assert_eq!(private_key_output(prose, Sensitivity::Paranoid), prose);
 }
 
+/// A cut-off key whose last line is marked as cut (`...`, `[truncated]`) or that has one
+/// blank line inside is covered to its last line of key data; the question after it stays.
+#[test]
+fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
+    let mut g = Gen::named("pem truncated marked");
+    let (a, b) = (g.from(B64, 64), g.from(B64, 64));
+    let part = g.from(B64, 20);
+    let short = g.from(B64, 12);
+    for tail in [
+        "...",
+        "\u{2026}",
+        " ...",
+        " [truncated]",
+        " <snip>",
+        " (rest omitted)",
+    ] {
+        for p in [&part, &short] {
+            let text = format!(
+                "-----BEGIN RSA PRIVATE KEY-----\n{a}\n{b}\n{p}{tail}\nWhy does this fail?\n"
+            );
+            for s in [Sensitivity::Relaxed, Sensitivity::Balanced] {
+                let out = private_key_output(&text, s);
+                assert!(
+                    !out.contains(p.as_str()) && out.ends_with("\nWhy does this fail?\n"),
+                    "{s:?} {text:?}: {out:?}"
+                );
+            }
+        }
+    }
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n{a}\n\n{b}\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(!out.contains(&b) && out.ends_with("]\nthanks\n"), "{out:?}");
+}
+
 /// A JSON or C escape (`\n`, `\t`) or an ANSI colour code glued before a token is a
 /// boundary, not a word character; `\\n` (an escaped backslash, then `n`) is not.
 #[test]
