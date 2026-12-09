@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-09
+
 ### Fixed
 
 - A secret key spelled with look-alike letters from another script is still a key: in
@@ -24,18 +26,23 @@ All notable changes to this project are documented here. The format follows
   `password = PasswordField(max_length=128)` is left alone as code. A call with keyword arguments or
   several arguments was redacted whole as a password.
 - A password followed by words on its line (`Password: … for the vpn`) is redacted: the password is
-  replaced and the words stay. Before, the line read as a sentence and passed unchanged.
+  replaced and the words stay. Before, the line read as a sentence and passed unchanged. The same holds
+  next to phrases such as `as discussed,` or `same as before` (`password: as discussed, bluebird`);
+  `password: as requested` stays as written.
 - `my password: …` in notes or chat is redacted. `my` and `our` at the start of a line count as Perl
   code only when a Perl variable follows (`my $password`).
 - A password in a URL that holds `@` together with `#`, `/` or `?` (`postgres://user:P@ss#24@host/db`)
   is redacted whole. Before, the part after its first `@` stayed in the output.
 - A private key's BEGIN line named in a sentence no longer takes the rest of the text with it, and a
   cut-off key no longer swallows the question written below it. A key with no END line is redacted up
-  to its last line of key data.
+  to its last line of key data, also when it is written as quoted strings (a Python list, a JSON
+  array, JavaScript strings joined with `+`), pasted with a blank line between its lines, or ends in
+  a marked line (`AbCd...`, `AbCd [truncated]`).
 - Words with umlauts or accents are no longer cut by a Random String: a folder path such as
   `Projekte/Kundenübersicht/…` stays whole instead of becoming `Kundenü[REDACTED: Random String]`. A
-  random string written right against such a letter, with no name before it, is not found; the
-  [threat model](docs/THREAT_MODEL.md) lists it.
+  random string in its own folder or name part next to such a word (`Zugänge/Zq81…`,
+  `Zq81…-Verträge.pdf`) is still found; one written right against such a letter, with no `/`, `-`,
+  `_` or `.` between them, is not; the [threat model](docs/THREAT_MODEL.md) lists it.
 - Scrubbing text that already holds placeholders no longer gives a new secret a number in use: next to
   `[REDACTED: Password #2]` a new password becomes `[REDACTED: Password #3]`. Before, two different values
   could share one placeholder.
@@ -433,7 +440,8 @@ Rust.
   before it is copied.
 - The engine, the wire crate and `scrub` forbid `unsafe` code.
 
-[Unreleased]: https://github.com/its30NA/redactor/compare/v2.2.0...main
+[Unreleased]: https://github.com/its30NA/redactor/compare/v2.2.1...main
+[2.2.1]: https://github.com/its30NA/redactor/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/its30NA/redactor/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/its30NA/redactor/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/its30NA/redactor/compare/v2.0.0...v2.1.0
