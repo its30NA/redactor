@@ -90,6 +90,9 @@ All notable changes to this project are documented here. The format follows
 - `scrub --write` on macOS and Linux creates its temporary file readable by you alone (0600) before it
   writes the scrubbed text into it. Before, the rewritten copy of a private file such as a `.env` could
   be opened by every user on the machine while it was written.
+- The JSON library `serde_json` is updated to 1.0.157 for advisory RUSTSEC-2026-0649; it comes in
+  through the app framework (Tauri), and Redactor's own code does not use the affected function.
+  `serde` moves to 1.0.230, as 1.0.229 was withdrawn.
 
 ## [2.2.0] - 2026-12-03
 
