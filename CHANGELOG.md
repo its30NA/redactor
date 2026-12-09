@@ -94,6 +94,20 @@ All notable changes to this project are documented here. The format follows
   through the app framework (Tauri), and Redactor's own code does not use the affected function.
   `serde` moves to 1.0.230, as 1.0.229 was withdrawn.
 
+### Known limits
+
+- The known limits of [2.2.0](https://github.com/its30NA/redactor/releases/tag/v2.2.0) still apply.
+- A database URL whose path holds another `@` (`mysql://root:…@db/x@y`) is redacted, but a copy of the
+  bare password elsewhere in the text is not found. The [threat model](docs/THREAT_MODEL.md) lists it
+  with the other known misses.
+
+### Not tested by hand
+
+- As for [2.2.0](https://github.com/its30NA/redactor/releases/tag/v2.2.0): nobody has used the macOS
+  app by hand yet. The scripted test on GitHub's Macs (macOS 15 on Intel, macOS 26 on Apple silicon)
+  passes every check that needs no person but one: a password written with spaces between its
+  letters gets through, a known limit of the detection on every system.
+
 ## [2.2.0] - 2026-12-03
 
 ### Added
