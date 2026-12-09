@@ -1,0 +1,38 @@
+// settings.js
+var password = "⟦Password|Tulip-Harbor-91⟧";
+var pwd = '⟦Password|Maple-Lantern-27⟧';
+var token = "⟦Token|Cobalt-Meadow-58⟧";
+var secret = "⟦Secret|a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6⟧";
+// ⟦!|the password var is empty until login; set the password env var in production⟧
+var retries = 3;
+
+// AuthService.ts
+export class AuthService {
+  public password = "⟦Password|Quartz-Ferry-36⟧";
+  private readonly password: string = "⟦Password|Granite-Orbit-82⟧";
+  ⟦!|password: string;⟧
+  ⟦!|password?: string | null;⟧
+}
+const password: string = "⟦Password|Amber-Canyon-19⟧";
+let apiKey: string = "⟦API Key|f0e1d2c3b4a5968778695a4b3c2d1e0f⟧";
+
+// main.go
+var password string = "⟦Password|Willow-Signal-74⟧"
+var timeout int = 30
+
+// Config.swift / Config.kt
+let password: String = "⟦Password|Juniper-Docks-63⟧"
+val password: String = "⟦Password|Saffron-Bridge-45⟧"
+
+// config.rs
+const API_SECRET: &str = "⟦Secret|Velvet-Harbor-12⟧";
+static PASSWORD: &str = "⟦Password|Copper-Falcon-29⟧";
+⟦!|fn login(password: &str) -> bool {⟧
+    check(password)
+}
+
+# settings.py
+class Settings(BaseSettings):
+    password: Optional[str] = "⟦Password|Indigo-Rapids-57⟧"
+    ⟦!|db_password: str = Field(default=None)⟧
+    ⟦!|admin_password: str = None⟧

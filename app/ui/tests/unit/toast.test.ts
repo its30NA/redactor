@@ -61,3 +61,62 @@ test('a timed toast leaves after its duration', () => {
   vi.advanceTimersByTime(1);
   expect(titles()).toEqual([]);
 });
+
+// N2 (Mac hand test): a notice must not leave while someone is reading it or about to press it.
+describe('held', () => {
+  test('a toast with the pointer or the focus on it does not leave', () => {
+    const id = toasts.show({ title: 'Clipboard scrubbed' });
+    vi.advanceTimersByTime(3000);
+    toasts.hold(id, 'focus');
+    vi.advanceTimersByTime(60_000);
+    expect(titles()).toEqual(['Clipboard scrubbed']);
+  });
+
+  test('once let go it leaves after the time it had left, at least a second', () => {
+    const id = toasts.show({ title: 'a' });
+    vi.advanceTimersByTime(1000);
+    toasts.hold(id, 'pointer');
+    vi.advanceTimersByTime(10_000);
+    toasts.release(id, 'pointer');
+    vi.advanceTimersByTime(2500);
+    expect(titles()).toEqual(['a']);
+    vi.advanceTimersByTime(200);
+    expect(titles()).toEqual([]);
+
+    const late = toasts.show({ title: 'b' });
+    vi.advanceTimersByTime(3500);
+    toasts.hold(late, 'focus');
+    toasts.release(late, 'focus');
+    vi.advanceTimersByTime(900);
+    expect(titles()).toEqual(['b']);
+    vi.advanceTimersByTime(200);
+    expect(titles()).toEqual([]);
+  });
+
+  test('it stays while either the pointer or the focus is still on it', () => {
+    const id = toasts.show({ title: 'a' });
+    toasts.hold(id, 'pointer');
+    toasts.hold(id, 'focus');
+    toasts.release(id, 'pointer');
+    vi.advanceTimersByTime(60_000);
+    expect(titles()).toEqual(['a']);
+    toasts.release(id, 'focus');
+    vi.advanceTimersByTime(3600);
+    expect(titles()).toEqual([]);
+  });
+
+  test('a toast that stays until dismissed is not given a timer by a hold', () => {
+    const id = toasts.show({ title: 'Not scrubbed', duration: 0 });
+    toasts.hold(id, 'focus');
+    toasts.release(id, 'focus');
+    vi.advanceTimersByTime(60_000);
+    expect(titles()).toEqual(['Not scrubbed']);
+  });
+
+  test('holding a toast that is gone does nothing', () => {
+    toasts.hold(999, 'focus');
+    toasts.release(999, 'focus');
+    vi.advanceTimersByTime(60_000);
+    expect(titles()).toEqual([]);
+  });
+});

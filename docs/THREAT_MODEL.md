@@ -37,6 +37,10 @@ the findings list, the audit log or the JSON output (`crates/redactor-core/tests
   characters, variation selectors, fillers and the like), the interlinear annotation controls,
   bidirectional controls and tag characters are removed and Unicode is normalized before detection, so
   splitting a token with them does not hide it, and the output is stripped of them by default. They are also reported as a warning.
+  Inside a word that mixes Latin letters with Cyrillic or Greek ones, a letter drawn like a Latin one
+  (a Cyrillic `а` in `pаssword`) is read as that Latin letter for detection, so a key or a value
+  disguised that way is still found; words wholly in Cyrillic or Greek are read as written. The output
+  keeps the original letters outside what is redacted.
   The app's clipboard scrub (the hotkey, the tray, **Scrub now** and `--scrub-clipboard`) strips them too,
   as `scrub clipboard` does: a copy that has them but no secret is written back without them and the app
   says "Hidden characters removed". With **Strip invisible characters** off they stay. A scan that could
@@ -124,7 +128,7 @@ touch Win+V history at all.
 **A hotkey that does nothing.** A key that could not be set at start (another app holds it, the desktop
 refused it), or that the desktop dropped later, would leave a press without a scrub, and the raw text
 would be pasted. The window says so ("Hotkey not active", "Hotkey stopped working") and Settings shows
-the key as not active until another one works.
+the key as not active until a key works again: another one, or the same key set again in Settings.
 
 **Time limits.** Remembered secrets are zeroed, and both text panes are cleared, when you quit, lock
 the screen, put the computer to sleep, or leave the app idle past the timeout (10 minutes by default,
@@ -150,6 +154,10 @@ timeout while you are reading. The timer runs only while the app holds text or r
 - **Short values glued to other text.** A found value of 6 to 11 characters is redacted elsewhere only
   where it stands alone: a copy with a letter or digit right before or after it (`hostKx9mPq2vLz`,
   `Kx9mPq2vLz1`) is left. Values of 12 or more characters are found anywhere.
+- **Random strings glued to an accented, Greek or Cyrillic letter.** A random-looking string with no
+  name before it is read as part of a word when a letter such as `ü`, `é`, `λ` or `ж` touches it with no
+  space (`Kundenübersicht/Abrechnungsdaten2024`), so it is not redacted. With a name (`Passwort: …`) or
+  after Chinese, Japanese, Korean or Thai text it is.
 - **Remembered secrets inside short hex.** A remembered secret is not searched for in hex that is shorter
   than 32 digits or that does not decode to text. Its base64 copies are found.
 - **Memory on crafted input.** Memory grows by about 1 KB per finding (8 MiB of `password=` lines, 349,464
@@ -212,6 +220,8 @@ read the output before you send it. Fixes are tracked in the [roadmap](ROADMAP.m
 | `Passwort: siehe E-Mail` | kept | kept | A standalone `see`, `siehe`, `voir`, `ver` or `vedi` after a password key marks a pointer, not a value. A real password that is one of these words followed by text leaks; `siehe1234` is still redacted. |
 | `mysql -u root -pROOTPASS` | kept | kept | An all-capital, letters-only value after `-p` reads as a placeholder from usage text (`-pPASSWORD`). |
 | `DB_PASSWORD='$DB_PASS'` | kept | kept | A `$` plus an all-capital name reads as a variable reference, also in single quotes (Docker Compose expands it there). Mixed case such as `'$ummer2024'` is redacted. |
+| `password: C o b a l t - t r e e 4 8 2 1` | kept | kept | Measured with 2.2.0. A value spelled out with a space after each character is read as separate one-letter words. Reading such a run as one value would also redact lines like `password: a b c` in docs, and nobody pastes a real password spaced out by accident. |
+| `mysql://root:CbxP!Qv@db/x@y`, then `CbxP!Qv` on another line | copy kept | copy kept | Measured with 2.2.1. When the path of a database URL holds another `@`, the password is read up to that `@` (`CbxP!Qv@db/x`), the way a password that itself holds `@` and `/` is read (`P@ss.word/2024@db/app`). The URL shows nothing of it, but a copy of the bare password elsewhere in the text is not matched. |
 
 ## macOS and Linux (preview): what is different
 

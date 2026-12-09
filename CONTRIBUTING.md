@@ -149,7 +149,7 @@ tools/ci/desktop-container.sh env REDACTOR_WAYLAND_COMPOSITOR=kwin WAYLAND_TEST_
   tools/ci/wayland-tests.sh
 ```
 
-CI sets `WAYLAND_TESTS_EXPECT` to 42 on sway (19 in `wayland_clipboard`, 12 in `wayland_focused`, 10 in
+CI sets `WAYLAND_TESTS_EXPECT` to 43 on sway (19 in `wayland_clipboard`, 12 in `wayland_focused`, 11 in
 `wayland_portal` and 1 in `wayland_webview`; `no_portal_means_command_mode` runs in its own pass) and to 19
 on KWin, the number of tests that must pass. Change a count there when you add or remove a test;
 `cargo test -p redactor-app --test <binary> -- --list --ignored` lists them.
@@ -257,7 +257,8 @@ machine.
    or the Node major version from the workflows'; a newer Node 22 release it does not notice.
 2. **Changelog.** Rename `## [Unreleased]` in `CHANGELOG.md` to `## [<version>] - <date>`, with its
    **Known limits** and **Not tested by hand** lists brought up to date. The section becomes the release
-   notes.
+   notes. The date is the metainfo's `<release>` date: when the release day moves, change both
+   (`check-version.sh` fails when any metainfo release date differs from its CHANGELOG heading).
 3. **Check.** `tools/release/check-version.sh v<version>` and `tools/release/changelog-section.sh
    v<version>` pass, the [hand tests](#run-before-each-release) are done, and CI is green on the commit.
 4. **Tag** the merged commit on `main` as `v<version>` and push the tag to GitHub.

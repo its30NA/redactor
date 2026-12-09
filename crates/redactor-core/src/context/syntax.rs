@@ -470,6 +470,11 @@ fn build_key<'t>(
         let n1 = word_after(text, ke);
         let n2 = n1.and_then(|(_, b)| word_after(text, b));
         for nb in [p1, n1].into_iter().flatten() {
+            // `var password = v`, `public token: string = v`: a declaration keyword declares
+            // the key after it; it does not describe it (`password var` still does).
+            if nb.0 < ks && declares(text, nb, ke) {
+                continue;
+            }
             let w = text[nb.0..nb.1].to_lowercase();
             // `password has been reset to v`: after the key, `has` starts a sentence's verb;
             // before it (`has password`) it names a flag.
@@ -553,6 +558,44 @@ fn build_key<'t>(
         upper,
         member,
     })
+}
+
+/// Declaration keywords and modifiers that may stand before a declared name.
+const DECL_WORDS: &[&str] = &[
+    "var",
+    "let",
+    "const",
+    "val",
+    "public",
+    "private",
+    "protected",
+    "internal",
+    "static",
+    "pub",
+    "final",
+    "readonly",
+    "export",
+    "override",
+    "lateinit",
+];
+
+/// `word` is a declaration keyword before the key ending at `ke`, only declaration words
+/// stand before it on its line, and the key is assigned: `var password = v`,
+/// `public password = v`, `var password: String = v`, Go `var password string = v`.
+/// `public password: x` and `the password var` are not declarations.
+fn declares(text: &str, word: (usize, usize), ke: usize) -> bool {
+    let is_decl = |w: &str| DECL_WORDS.contains(&w);
+    if !is_decl(&text[word.0..word.1]) {
+        return false;
+    }
+    let prefix = &text[line_start(text, word.0)..word.0];
+    if !uncommented(prefix).split_whitespace().all(is_decl) {
+        return false;
+    }
+    let rest = &text[skip_blank(text, ke)..];
+    rest.starts_with(":=")
+        || rest.starts_with('=') && !matches!(rest.as_bytes().get(1), Some(b'=' | b'>' | b'~'))
+        || typed_assign(text, ke, true).is_some()
 }
 
 /// One alphabetic word separated from `pos` by a single space (same line).
@@ -1132,6 +1175,12 @@ pub(crate) fn pair(text: &str, key: &Key) -> Option<RawPair> {
         // inline tags around the key and separator are markup, not the value.
         separator(text, skip_closers(text, key.end))
             .map(|(sep, _, after)| (sep, false, skip_blank(text, skip_closers(text, after))))
+    } else if let Some(eq) = typed_assign(text, key.end, code).filter(|&eq| typed_value(text, eq)) {
+        // `const password: string = v`, Go `var password string = v`: the value follows the
+        // `=` after the type annotation. The annotation makes the line code, where only a
+        // literal is a value (`password: str = Field(default=None)` is none).
+        code = true;
+        separator(text, eq)
     } else {
         separator(text, key.end)
     };
@@ -2038,18 +2087,20 @@ fn is_args_prefix(prefix: &str) -> bool {
 }
 
 /// Declaration keywords at the start of the line (`let`, `const`, `def`, `self.`): a code
-/// statement.
+/// statement. Perl's `my` and `our` declare a variable with a sigil or a list
+/// (`my $password`, `my ($user, $password)`); `my password: v` is a sentence.
 fn is_code_prefix(prefix: &str) -> bool {
     let p = uncommented(prefix);
     let first = p.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+    if matches!(first, "my" | "our") {
+        return p[first.len()..].contains(['$', '@', '%', '(']);
+    }
     matches!(
         first,
         "let"
             | "const"
             | "var"
             | "val"
-            | "my"
-            | "our"
             | "auto"
             | "final"
             | "private"
@@ -2105,6 +2156,95 @@ fn separator(text: &str, p: usize) -> Option<(Sep, bool, usize)> {
     let after = q + len;
     let post_blank = matches!(b.get(after), Some(b' ' | b'\t'));
     Some((sep, !pre_blank && !post_blank, skip_blank(text, after)))
+}
+
+/// A type annotation between a declared name (ending at `p`) and its `=`: `: string = v`,
+/// `: &'static str = v`, `: Optional[str] = v`, and in a code statement Go's ` string = v`.
+/// Returns where the `=` is. A field with no `=` after its type (`password: string;`), a
+/// parameter (`fn f(password: &str)`) or a YAML value (`password: string=abc`) has none.
+fn typed_assign(text: &str, p: usize, code: bool) -> Option<usize> {
+    let b = text.as_bytes();
+    let q = skip_blank(text, p);
+    let t = match b.get(q) {
+        Some(b':') if !matches!(b.get(q + 1), Some(b':' | b'=')) => q + 1,
+        Some(c) if code && q > p && c.is_ascii_alphabetic() => q,
+        _ => return None,
+    };
+    let le = line_end(text, t);
+    let eq = t + text[t..le].find('=')?;
+    // `==`, `=>`, `=~` compare or map; a value glued to the `=` is not code.
+    if !matches!(b.get(eq + 1), Some(b' ' | b'\t' | b'"' | b'\'' | b'`')) {
+        return None;
+    }
+    let ty = text[t..eq].trim();
+    if ty.is_empty() || ty.contains(['(', ')', '{', '}', ';', '"', '`']) {
+        return None;
+    }
+    // Python's `Optional[str]`, `List[str]`, `Dict[str, str]`.
+    let subscript = ty
+        .strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .is_some_and(|(head, inner)| {
+            head.starts_with(|c: char| c.is_ascii_alphabetic())
+                && head
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+                && inner.split(',').all(|t| super::is_type_name(t.trim()))
+        });
+    (super::is_type_name(ty) || subscript).then_some(eq)
+}
+
+/// The value after a type annotation's `=` (at `eq`) reads as code: a quoted literal, a
+/// keyword (`None`, `null`), an expression (`Field(default=None)`, `os.getenv("X")`) or a
+/// name shaped like code and not random (`MISSING`, `API_KEY`, `token_value`). A bare value
+/// that is none of these (`Tulip-Harbor-94`, not valid code; `Summer2024`; `Kq9mZ7Lp2xWq`)
+/// is read as before, with the annotation as part of the line.
+fn typed_value(text: &str, eq: usize) -> bool {
+    let v = skip_blank(text, eq + 1);
+    let v = &text[v..line_end(text, v)];
+    // A trailing comment is no part of the value: `SECRET_KEY  # set in prod`.
+    let v = [" #", " //"]
+        .iter()
+        .filter_map(|c| v.find(c))
+        .min()
+        .map_or(v, |i| &v[..i])
+        .trim_end();
+    let v = v.strip_suffix(';').unwrap_or(v);
+    // A name shaped like code: a constant (`MISSING`, `API_KEY`), lower case without digits
+    // (`token_value`, `getpass`), or a dotted path. `Summer2024`, `hunter2` and
+    // `Correct_Horse_Battery_Staple` are shaped like passwords.
+    let ident = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && p.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    };
+    let constant = ident(v)
+        && v.bytes().any(|c| c.is_ascii_uppercase())
+        && !v.bytes().any(|c| c.is_ascii_lowercase());
+    let lower = ident(v)
+        && v.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && !v.bytes().any(|c| c.is_ascii_digit());
+    let dotted = v.contains('.') && v.split('.').all(ident);
+    // `Field("Winter2024!")`, `SecretStr("…")`: a call with a password literal inside is read
+    // as before, which redacts it; `os.getenv("DB_PASSWORD")` names a variable and stays code.
+    let quoted = |q: char| {
+        v.split(q)
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let secret_arg = !v.starts_with(['"', '\'', '`'])
+        && quoted('"')
+            .iter()
+            .chain(quoted('\'').iter())
+            .any(|a| super::looks_like_password(a) || super::value_score(a) >= 0.5);
+    if secret_arg {
+        return false;
+    }
+    v.starts_with(['"', '\'', '`'])
+        || super::KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
+        || super::is_expression(v)
+        || (constant || lower || dotted) && super::value_score(v) < 0.5
 }
 
 fn skip_blank(text: &str, mut p: usize) -> usize {
@@ -2383,9 +2523,9 @@ fn is_field(w: &str) -> bool {
     name > 0 && w.as_bytes().get(name) == Some(&b'=')
 }
 
-/// A quoted string at `p` (`"…"` with backslash escapes, `'…'`, `` `…` ``) on one line.
-/// Returns the inner range (or `None` for an empty / unterminated string), the end, and
-/// whether the closing quote was found.
+/// A quoted string at `p` (`"…"` with backslash escapes, `'…'` with `''` escapes, `` `…` ``) on
+/// one line. Returns the inner range (or `None` for an empty / unterminated string), the end,
+/// and whether the closing quote was found.
 fn quoted_value(text: &str, p: usize) -> Option<(Option<Range<usize>>, usize, bool)> {
     let b = text.as_bytes();
     let q = *b.get(p)?;
@@ -2403,6 +2543,18 @@ fn quoted_value(text: &str, p: usize) -> Option<(Option<Range<usize>>, usize, bo
             // It ends where `line_end` does: before `\r\n`, not inside it.
             b'\n' => return Some((None, i, false)),
             b'\r' if b.get(i + 1) == Some(&b'\n') => return Some((None, i, false)),
+            // `'Tulip''Harbor94'`: YAML, SQL, a shell and Python read a doubled `'` inside a
+            // single-quoted string as part of one value (`''`, the empty string, still ends),
+            // when a quote closes the value later on the line; in `'password='v'' | tee` the
+            // `''` is an empty string after the value.
+            b'\''
+                if q == b'\''
+                    && i > p + 1
+                    && b.get(i + 1) == Some(&b'\'')
+                    && text[i + 2..line_end(text, i + 2)].contains('\'') =>
+            {
+                i += 2
+            }
             c if c == q => {
                 let v = (i > p + 1).then_some(p + 1..i);
                 return Some((v, i + 1, true));

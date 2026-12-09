@@ -44,6 +44,15 @@ export type KeyOs = 'windows' | 'macos' | 'linux';
 export const keyOsFrom = (platform: string): KeyOs =>
   platform === 'macos' ? 'macos' : platform === 'linux' ? 'linux' : 'windows';
 
+/**
+ * The OS the shell named at document start (`page_os.js`), for the page's first frames before
+ * app_info answers; '' without the shell (a browser, the mock without `?os`).
+ */
+export const startOs = (): string => {
+  const named = (globalThis as { __REDACTOR_OS__?: unknown }).__REDACTOR_OS__;
+  return typeof named === 'string' ? named : '';
+};
+
 interface Shortcut {
   action: Action;
   /** Keycaps, with 'Mod' for Cmd on macOS and Ctrl elsewhere, e.g. ['Mod', 'Shift', 'C']. */

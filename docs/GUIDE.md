@@ -44,7 +44,10 @@ Press **Copy safe text** (`Ctrl+Shift+C`) to put the output on the clipboard, or
 file. Both only ever use the safe output.
 
 Placeholders read `[REDACTED: Password]`. When a label has more than one distinct value, they are numbered
-(`#1`, `#2`) and the same value always gets the same number. One value always carries one label: if it
+(`#1`, `#2`) and the same value always gets the same number. Placeholders already in the text (text
+scrubbed before, then extended) stay as they are, and new values count on after them: next to
+`[REDACTED: Password #2]` a new password reads `[REDACTED: Password #3]`, so two different values never
+share a placeholder. One value always carries one label: if it
 is a password in a URL and again in a log line, both places read `[REDACTED: Password in URL]`. Copies of
 a found value in base64, hex, percent-encoding or JSON escapes get the same placeholder. In Settings, **Placeholders** can switch to
 **Generic** if you do not want the labels to show what kind of secret was there.
@@ -71,10 +74,14 @@ Detection is heuristic, so you stay in charge. Each entry in the findings list s
 - **Keep** says "this is not a secret". The value stays in the output, everywhere it occurs. The button
   turns into **Redact** so you can change your mind.
 - **Redact** (on a selection): select any text in the Input pane and a small bar appears with **Redact**
-  and **Remember**. Redact adds your selection to the findings. Use it for what the engine missed.
+  and **Remember**. Redact adds your selection to the findings. Use it for what the engine missed. A
+  selection that runs over a finding merges with it; the button reads **Redacted** only when findings
+  already cover all of the selection. Other copies of a selected value of 6 or more characters are
+  redacted too. If you delete the text you selected, the redaction moves to the next copy; Undo brings
+  it back with the text. When no copy is left, a notice says the redaction went with its text.
 - **Remember** keeps the value for this session, so it is redacted wherever it appears from now on,
   including inside encoded text, until you forget it, quit, lock Windows or wipe. Use it for a password
-  that has no recognizable shape.
+  that has no recognizable shape. Remembering a value you kept stops keeping it.
 
 ### The Remembered sheet
 
@@ -118,7 +125,8 @@ uses your current sensitivity and PII settings. The tray's **Scrub clipboard** a
 You can change the key in Settings (use at least two modifier keys; a few combinations are reserved). If
 another program already holds the new key, Redactor keeps the old one and says so. If no key could be set
 (another program held it when Redactor started, or the old key could not come back), the window says
-"Hotkey not active" and Settings shows "Not active: pick another key." under the key.
+"Hotkey not active" and Settings shows "Not active: pick another key." under the key. Setting the same key
+again tries it once more, for example after the other program let it go.
 
 Starting `Redactor.exe --scrub-clipboard` does the same as the hotkey: it asks the running Redactor to
 scrub, or starts Redactor, which scrubs at once and shows the result once its window is up.
@@ -258,9 +266,11 @@ was left undecoded or an output could not be verified clean (a warning on stderr
 found secrets, it exits 1 even then.
 
 `--write` keeps each file's encoding, byte-order mark and permissions. It writes a temporary file next to
-the original and renames it over, so a file is never left half-written. Right before, it checks that the
-path is still the regular file it read: if it was replaced meanwhile (by a symbolic link, say), or is a
-symbolic link named on the command line, the file is left unchanged and the run ends with exit code 2.
+the original and renames it over, so a file is never left half-written. On Linux and macOS only you can
+read the temporary file while it is written; it gets the file's own permissions just before the rename.
+Before it writes, it checks that the path is still the regular file it read: if it was replaced meanwhile
+(by a symbolic link, say), or is a symbolic link named on the command line, the file is left unchanged and
+the run ends with exit code 2.
 Files in an older 8-bit encoding, and files that contain a NUL byte, are reported but not rewritten.
 
 ### `scrub check` and the pre-commit hook

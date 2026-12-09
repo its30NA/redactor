@@ -1,5 +1,5 @@
 <!--
-  Command palette (Ctrl+K): every action by name, filtered as you type. Arrows move, Enter
+  Command palette (Ctrl+K): every action by name, filtered and ranked as you type. Arrows move, Enter
   runs, Esc closes. A combobox over a listbox, so a screen reader follows the active row.
 -->
 <script lang="ts" module>
@@ -21,6 +21,7 @@
   import Search from '@lucide/svelte/icons/search';
   import Dialog from './Dialog.svelte';
   import Kbd from './Kbd.svelte';
+  import { matchCommands } from '../lib/palette';
 
   let { open = $bindable(false), commands }: { open: boolean; commands: Command[] } = $props();
 
@@ -29,14 +30,8 @@
   let active = $state(0);
   let list: HTMLUListElement | undefined = $state();
 
-  const shown = $derived.by(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!words.length) return commands;
-    return commands.filter((c) => {
-      const hay = `${c.label} ${c.hint ?? ''}`.toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
-  });
+  // Best match first, so Enter runs the command whose name starts with what was typed.
+  const shown = $derived(matchCommands(commands, query));
 
   $effect(() => {
     if (open) {
@@ -49,6 +44,10 @@
     void shown;
     if (active >= shown.length) active = Math.max(0, shown.length - 1);
   });
+
+  // Typing makes a new list: it starts at its best match, so Enter never runs the row the arrows
+  // picked in the old one.
+  const oninput = () => (active = 0);
 
   function move(delta: number) {
     if (!shown.length) return;
@@ -89,6 +88,7 @@
     <input
       type="text"
       bind:value={query}
+      {oninput}
       {onkeydown}
       placeholder="Type a command…"
       role="combobox"

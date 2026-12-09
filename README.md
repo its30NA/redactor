@@ -69,22 +69,26 @@ once ([guide](docs/install/macos.md#3-install)); the Linux packages are not GPG-
 
 ### Install `scrub`
 
-`scrub` is one file. Unpack the archive and put the file in a folder that is on your `PATH`.
+Each archive unpacks into a folder with the archive's name, which holds the `scrub` program, its license,
+the third-party notices and this README. Copy `scrub` (`scrub.exe` on Windows) from that folder into a
+folder that is on your `PATH`; an update copies the new one over it the same way.
 
 ```bash
 # Linux
 tar -xzf scrub-v<version>-x86_64-unknown-linux-musl.tar.gz
-install -m 755 scrub ~/.local/bin/scrub        # ~/.local/bin must be on your PATH
+install -D -m 755 scrub-v<version>-x86_64-unknown-linux-musl/scrub ~/.local/bin/scrub   # ~/.local/bin must be on your PATH
 
 # macOS (Apple silicon shown; use the x86_64 file on an Intel Mac)
 tar -xzf scrub-v<version>-aarch64-apple-darwin.tar.gz
-install -m 755 scrub /usr/local/bin/scrub      # or any folder on your PATH
+install -m 755 scrub-v<version>-aarch64-apple-darwin/scrub /usr/local/bin/scrub   # or any folder on your PATH
 xattr -d com.apple.quarantine /usr/local/bin/scrub   # only if macOS refuses to open it
 ```
 
 ```powershell
 # Windows (PowerShell)
-Expand-Archive .\scrub-v<version>-x86_64-pc-windows-msvc.zip -DestinationPath $env:LOCALAPPDATA\scrub
+Expand-Archive .\scrub-v<version>-x86_64-pc-windows-msvc.zip -DestinationPath .
+New-Item -ItemType Directory -Force $env:LOCALAPPDATA\scrub | Out-Null
+Copy-Item .\scrub-v<version>-x86_64-pc-windows-msvc\scrub.exe $env:LOCALAPPDATA\scrub\
 # then add %LOCALAPPDATA%\scrub to your PATH (Settings > System > About > Advanced system settings > Environment Variables)
 ```
 

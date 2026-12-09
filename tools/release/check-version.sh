@@ -7,7 +7,9 @@
 # version of every workspace package in Cargo.lock, the root version in
 # app/ui/package-lock.json (top-level field and packages[""]), and the newest release in the
 # Flatpak metainfo (the first <release> in packaging/flatpak/io.github.its30na.redactor.metainfo.xml,
-# the version Flatpak and software centres show).
+# the version Flatpak and software centres show). Every <release version="V" date="D"> in the
+# metainfo must also match a CHANGELOG.md heading `## [V] - D`: software centres show the
+# metainfo's date, the release notes the CHANGELOG's.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -55,10 +57,52 @@ check "app/ui/package.json" "$ui_version"
 check "app/ui/package-lock.json (top level)" "$ui_lock_top"
 check "app/ui/package-lock.json (packages[\"\"])" "$ui_lock_root"
 
-# AppStream lists releases newest first; the first <release ...> element's version attribute.
+# The metainfo's <release ...> start tags, one per line (attributes in any order, over one or
+# more lines). AppStream lists releases newest first; the first one's version attribute.
 metainfo=packaging/flatpak/io.github.its30na.redactor.metainfo.xml
-metainfo_version="$(sed -n 's/.*<release[[:space:]][^>]*version="\([^"]*\)".*/\1/p' "$root/$metainfo" 2>/dev/null | head -n1 || true)"
+releases="$(tr '\n' ' ' 2>/dev/null < "$root/$metainfo" | grep -o '<release[[:space:]][^>]*>' || true)"
+attr() { printf '%s' "$1" | sed -n "s/.*[[:space:]]$2=\"\\([^\"]*\\)\".*/\\1/p"; }
+metainfo_version="$(attr "$(printf '%s\n' "$releases" | head -n1)" version)"
 check "$metainfo (newest <release>)" "$metainfo_version"
+
+# Each <release> and the date of its version's `## [V] - D` heading in CHANGELOG.md.
+changelog=CHANGELOG.md
+release_dates=0
+if [ ! -f "$root/$changelog" ]; then
+  echo "$changelog not found" >&2
+  status=1
+else
+  while IFS= read -r element; do
+    [ -n "$element" ] || continue
+    rel_version="$(attr "$element" version)"
+    rel_date="$(attr "$element" date)"
+    if [ -z "$rel_version" ] || [ -z "$rel_date" ]; then
+      echo "$metainfo: $element needs both a version and a date" >&2
+      status=1
+      continue
+    fi
+    # "=<date>" for the first heading `## [V]` (the date after " - ", empty when none); nothing
+    # when CHANGELOG.md has no heading for V.
+    log_date="$(awk -v head="## [$rel_version]" '
+      index($0, head) == 1 {
+        rest = substr($0, length(head) + 1)
+        sub(/^[[:space:]]*-[[:space:]]*/, "", rest)
+        sub(/[[:space:]]+$/, "", rest)
+        print "=" rest
+        exit
+      }
+    ' "$root/$changelog")"
+    if [ -z "$log_date" ]; then
+      echo "date mismatch: $metainfo dates $rel_version $rel_date, $changelog has no '## [$rel_version] - <date>' heading" >&2
+      status=1
+    elif [ "${log_date#=}" != "$rel_date" ]; then
+      echo "date mismatch: $metainfo dates $rel_version $rel_date, $changelog dates it '${log_date#=}'" >&2
+      status=1
+    else
+      release_dates=$((release_dates + 1))
+    fi
+  done <<< "$releases"
+fi
 
 # Workspace packages are the members whose manifest says `version.workspace = true`; each must
 # appear exactly once in Cargo.lock with the tag's version.
@@ -86,6 +130,7 @@ for name in "${members[@]}"; do
 done
 
 if [ "$status" -eq 0 ]; then
-  echo "tag $tag matches all versions (${#members[@]} workspace packages in Cargo.lock)"
+  echo "tag $tag matches all versions (${#members[@]} workspace packages in Cargo.lock), and the" \
+    "$release_dates release dates in the metainfo match $changelog"
 fi
 exit "$status"

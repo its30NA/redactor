@@ -1,0 +1,16 @@
+# German and French file paths and sentences with umlauts and accents: a word is never cut in the middle.
+
+Datei: Projekte/Kundenübersicht/Abrechnungsdaten2024/Übergabeprotokoll.pdf
+Pfad: Freigaben/Geschäftsführung/Jahresabschluss2023/Prüfberichte/Entwurf_v3.docx
+Ordner: Dokumente/Bestellübersicht/Lieferantenverträge2025/Änderungsprotokoll.xlsx
+Die Zugangsdaten für das Testsystem stehen im Wiki unter „Infrastruktur/Zugänge“.
+Bitte lege die Datei unter Vertrieb/Angebotsübersicht/Großkunden2024/Rückläufer.csv ab.
+Die Sicherung liegt in /mnt/backup/Buchhaltung/Gehaltsabrechnungen2024/Märzübersicht.zip.
+Siehe \\fileserver\Personal\Mitarbeitergespräche2024\Zielvereinbarungen.docx
+
+Chemin : Comptabilité/FacturesFournisseurs2024/Relevés.pdf
+Le fichier se trouve dans Partages/RessourcesHumaines/Évaluations2024/Synthèse.docx.
+Dossier : Sauvegardes/ÉquipeDéveloppement/Archives2023/Journaux/Événements.log
+Les identifiants du serveur de test sont décrits dans « Infrastructure/AccèsDistants ».
+Merci de déposer le rapport dans Direction/Comptesrendus2024/Réunions/Février.pdf avant vendredi.
+Copie de sauvegarde : /srv/partage/Ventes/PrévisionsTrimestrielles2025/Synthèse_v2.xlsx

@@ -20,6 +20,13 @@ cd "$ROOT"
 cargo build -q -p scrub
 SCRUB="$ROOT/target/debug/scrub"
 
+# An empty config of our own, so no user config changes the output. scrub refuses a config
+# others can write to, which rules out /dev/null.
+CONFIG="$(mktemp)"
+TMP=""
+trap 'rm -f "$CONFIG" ${TMP:+"$TMP"}' EXIT
+chmod 600 "$CONFIG"
+
 # Normalises one scan response read from stdin and prints it the way the fixtures are stored.
 normalize() {
   node --input-type=module -e '
@@ -41,10 +48,12 @@ normalize() {
 }
 
 for name in demo harsh empty; do
+  TMP="$OUT/scan-$name.json.tmp"
   node "$UI/scripts/demo-fixture.ts" "$name" \
-    | "$SCRUB" --json -c /dev/null \
-    | normalize "$name" > "$OUT/scan-$name.json.tmp"
-  mv "$OUT/scan-$name.json.tmp" "$OUT/scan-$name.json"
+    | "$SCRUB" --json -c "$CONFIG" \
+    | normalize "$name" > "$TMP"
+  mv "$TMP" "$OUT/scan-$name.json"
+  TMP=""
   echo "wrote scan-$name.json"
 done
 

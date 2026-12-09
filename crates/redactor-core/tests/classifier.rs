@@ -210,3 +210,51 @@ fn secret_with_slashes_stays_one_finding() {
         assert!(text[f.start..f.end].contains(secret), "{text}: {f:?}");
     }
 }
+
+/// A random string before or after a folder or word with umlauts or accents is still judged
+/// on its own: only the word part glued to the letter is skipped.
+#[test]
+fn random_string_after_an_accented_folder_is_found() {
+    let r = "Zq81mXv0pLr3TfK9wQe2Lm";
+    for text in [
+        format!("https://wiki.example.de/Zug\u{e4}nge/{r}\n"),
+        format!("https://example.sharepoint.com/sites/Vertr\u{e4}ge/{r}\n"),
+        format!("Zug\u{e4}nge/prod/{r}\n"),
+        format!("schl\u{fc}ssel_{r}\n"),
+        format!("/srv/{r}/Zug\u{e4}nge.pdf\n"),
+        format!("Datei {r}-Vertr\u{e4}ge.pdf\n"),
+        format!("{r}_\u{dc}bersicht\n"),
+    ] {
+        for s in [Sensitivity::Balanced, Sensitivity::Paranoid] {
+            let out = scan_at(&text, s);
+            assert!(!out.output.contains(r), "{s:?} {text:?}: {}", out.output);
+        }
+    }
+}
+
+/// URL-safe random strings (with `-` and `_`) after or before a word with umlauts are judged
+/// whole, not cut into pieces too short to judge.
+#[test]
+fn url_safe_random_string_next_to_an_accented_word_is_found() {
+    for (text, token) in [
+        (
+            "https://example.sharepoint.com/sites/Vertr\u{e4}ge/EaB3_xY9-Kq2mPz7LwR4tN8\n",
+            "EaB3_xY9-Kq2mPz7LwR4tN8",
+        ),
+        (
+            "https://example.de/\u{dc}bergabe/aB3_xY9-Kq2mPz7_LwR4tN8\n",
+            "aB3_xY9-Kq2mPz7_LwR4tN8",
+        ),
+        (
+            "https://example.de/\u{c4}rzte/s/Kq9vT2mWz8_Lp4Rx7Zt3Nq\n",
+            "Kq9vT2mWz8_Lp4Rx7Zt3Nq",
+        ),
+        (
+            "/srv/Zq81mX_v0pLr3TfK9_wQe2Lm/Zug\u{e4}nge.pdf\n",
+            "Zq81mX_v0pLr3TfK9_wQe2Lm",
+        ),
+    ] {
+        let out = scan_at(text, Sensitivity::Balanced);
+        assert!(!out.output.contains(token), "{text:?}: {}", out.output);
+    }
+}

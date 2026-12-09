@@ -6,6 +6,108 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-09
+
+### Fixed
+
+- A secret key spelled with look-alike letters from another script is still a key: in
+  `pаssword: …` with a Cyrillic `а`, the value is found. Inside a word that mixes Latin with
+  Cyrillic or Greek letters, such letters are read as their Latin ones for detection; Russian or
+  Greek text is read as written.
+- The value of a typed declaration such as `const password: string = "…"` (TypeScript, Swift, Kotlin,
+  Rust, Python) is redacted. Before, the type was read as the value and the line came out unchanged. A
+  field with a type and no `=` is left alone as before.
+- `var password = "…"` and `public password = "…"` are redacted like `let password = "…"`. Before,
+  `var` and `public` were read as words about the password, as in `public key`, and the line came out
+  unchanged.
+- A single-quoted value with a doubled quote inside (`'abc''def'`, the way YAML, SQL and shells write a
+  `'` in a value) is redacted whole instead of up to the doubled quote.
+- Python code such as `token = Token.objects.create(user=user)` or
+  `password = PasswordField(max_length=128)` is left alone as code. A call with keyword arguments or
+  several arguments was redacted whole as a password.
+- A password followed by words on its line (`Password: … for the vpn`) is redacted: the password is
+  replaced and the words stay. Before, the line read as a sentence and passed unchanged. The same holds
+  next to phrases such as `as discussed,` or `same as before` (`password: as discussed, bluebird`);
+  `password: as requested` stays as written.
+- `my password: …` in notes or chat is redacted. `my` and `our` at the start of a line count as Perl
+  code only when a Perl variable follows (`my $password`).
+- A password in a URL that holds `@` together with `#`, `/` or `?` (`postgres://user:P@ss#24@host/db`)
+  is redacted whole. Before, the part after its first `@` stayed in the output.
+- A private key's BEGIN line named in a sentence no longer takes the rest of the text with it, and a
+  cut-off key no longer swallows the question written below it. A key with no END line is redacted up
+  to its last line of key data, also when it is written as quoted strings (a Python list, a JSON
+  array, JavaScript strings joined with `+`), pasted with a blank line between its lines, or ends in
+  a marked line (`AbCd...`, `AbCd [truncated]`).
+- Words with umlauts or accents are no longer cut by a Random String: a folder path such as
+  `Projekte/Kundenübersicht/…` stays whole instead of becoming `Kundenü[REDACTED: Random String]`. A
+  random string in its own folder or name part next to such a word (`Zugänge/Zq81…`,
+  `Zq81…-Verträge.pdf`) is still found; one written right against such a letter, with no `/`, `-`,
+  `_` or `.` between them, is not; the [threat model](docs/THREAT_MODEL.md) lists it.
+- Scrubbing text that already holds placeholders no longer gives a new secret a number in use: next to
+  `[REDACTED: Password #2]` a new password becomes `[REDACTED: Password #3]`. Before, two different values
+  could share one placeholder.
+
+- macOS and Linux: on a slow first start the window no longer shows Windows keycaps (`Ctrl`) and
+  Windows minimise, maximise and close buttons for its first seconds. The app now tells the page its
+  system before the page draws anything, instead of after the page asks.
+- The command palette puts the best match first: typing `scrub` and pressing Return now scrubs the
+  clipboard ("Scrub the clipboard now") instead of running "Paste and scrub", which only contains the word.
+- macOS: the red, yellow and green window buttons sit in the middle of Redactor's title bar, not near
+  its top edge.
+- The keyboard reaches a notice while Settings or another panel is open: Tab and Shift+Tab go round the
+  panel and the notices' buttons (Shift+Tab from the panel's top reaches the newest notice at once), so
+  "Scrub now" on a failed scrub is never out of reach. A notice with the pointer or the focus on it no
+  longer leaves on its own until both move away.
+- Typing in the command palette moves the highlight back to the best match, so ArrowDown, then `scrub`
+  and Return, scrubs the clipboard instead of running the row the highlight was on.
+- **Paste & scrub** forgets the name of a file opened before: the Input header no longer shows it, and
+  Save no longer suggests `<that file>.safe.txt` for the pasted text, which could overwrite the real
+  file's safe copy.
+- A selection that is only partly a finding can be redacted. **Redact** was greyed out as "Redacted" as
+  soon as a found token sat inside the selection, and a missed password next to it could not be added.
+- **Remember** on a kept value redacts it again wherever it shows up. Before, the value stayed kept and
+  came out raw in the safe text.
+- A value redacted by selecting it stays redacted when the selected copy is deleted: the redaction moves
+  to another copy of the value, and Undo brings deleted redacted text back redacted. When no copy is
+  left, a notice says the redaction went with its text. Before, the other copies came out raw in the
+  safe text.
+- The app starts when one of its arguments is not valid Unicode (a Latin-1 file name passed by a
+  script, say). Before, it stopped at once, and a `--scrub-clipboard` on the same line did nothing.
+- Setting the same hotkey again in Settings after it stopped working (the desktop dropped it, or another
+  app held it at start) binds it again, or says why it cannot. Before, nothing happened and the key
+  stayed dead.
+- The README's steps to install `scrub` from the release archives work: on Linux and macOS they failed
+  with `cannot stat 'scrub'`, and on Windows the folder put on PATH did not hold `scrub.exe`. Each
+  release now runs these steps on its archives before it is published.
+- The third-party notices in the macOS and Linux app (`.dmg`, `.deb`, `.rpm`, AppImage, Flatpak) list
+  the Rust crates only those builds use, such as GTK, WebKitGTK and the macOS bindings, with their
+  licenses.
+- The Flatpak's release list in GNOME Software, Discover and `flatpak` dates 2.2.0 3 December 2026, like
+  the release notes, not 26 November.
+
+### Security
+
+- `scrub --write` on macOS and Linux creates its temporary file readable by you alone (0600) before it
+  writes the scrubbed text into it. Before, the rewritten copy of a private file such as a `.env` could
+  be opened by every user on the machine while it was written.
+- The JSON library `serde_json` is updated to 1.0.157 for advisory RUSTSEC-2026-0649; it comes in
+  through the app framework (Tauri), and Redactor's own code does not use the affected function.
+  `serde` moves to 1.0.230, as 1.0.229 was withdrawn.
+
+### Known limits
+
+- The known limits of [2.2.0](https://github.com/its30NA/redactor/releases/tag/v2.2.0) still apply.
+- A database URL whose path holds another `@` (`mysql://root:…@db/x@y`) is redacted, but a copy of the
+  bare password elsewhere in the text is not found. The [threat model](docs/THREAT_MODEL.md) lists it
+  with the other known misses.
+
+### Not tested by hand
+
+- As for [2.2.0](https://github.com/its30NA/redactor/releases/tag/v2.2.0): nobody has used the macOS
+  app by hand yet. The scripted test on GitHub's Macs (macOS 15 on Intel, macOS 26 on Apple silicon)
+  passes every check that needs no person but one: a password written with spaces between its
+  letters gets through, a known limit of the detection on every system.
+
 ## [2.2.0] - 2026-12-03
 
 ### Added
@@ -355,7 +457,8 @@ Rust.
   before it is copied.
 - The engine, the wire crate and `scrub` forbid `unsafe` code.
 
-[Unreleased]: https://github.com/its30NA/redactor/compare/v2.2.0...main
+[Unreleased]: https://github.com/its30NA/redactor/compare/v2.2.1...main
+[2.2.1]: https://github.com/its30NA/redactor/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/its30NA/redactor/compare/v2.1.1...v2.2.0
 [2.1.1]: https://github.com/its30NA/redactor/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/its30NA/redactor/compare/v2.0.0...v2.1.0

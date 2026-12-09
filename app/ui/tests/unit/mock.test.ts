@@ -69,6 +69,18 @@ describe('mock backend', () => {
     expect(new Set(res.findings.map((f) => f.valueKey)).size).toBe(1);
   });
 
+  test('a manual range over a finding merges with it, like the engine', async () => {
+    const text = demoInput();
+    const key = demoSecrets().awsKeyId;
+    const start = text.indexOf(`id = ${key}`);
+    const end = text.indexOf(key) + key.length;
+    const res = await api.scan(req(text, { manual: [{ start, end }] }));
+    expect(res.output).toContain('aws_access_key_[REDACTED: Manual]\n');
+    expect(res.output).not.toContain(key);
+    expect(res.findings.filter((f) => f.start < end && start < f.end)).toMatchObject([{ start, end, source: 'manual' }]);
+    expect(schema.scanResponse(res, 'res')).toEqual([]);
+  });
+
   test('a session secret is caught until it is forgotten', async () => {
     const text = 'router login: hunter2-hunter2';
     const list = await api.sessionRemember(text, 14, text.length, 'Router');

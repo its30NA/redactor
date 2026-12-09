@@ -276,9 +276,16 @@ const MAX_SPECIAL_PASSWORD: usize = 256;
 /// Neither scan crosses a `/`, and every `://` holds one, so the work stays linear. A
 /// password with `/`, `?` or `#` in it (`app:Xy7/kL9@db`) is read past them, at most
 /// [`MAX_SPECIAL_PASSWORD`] bytes, unless what stands before the first of them is a port
-/// (`host:8443/users/@me`). A long random userinfo without a colon is a token
+/// (`host:8443/users/@me`). One with an `@` as well (`P@ss#2024@db`) runs to the later `@`
+/// across one short segment. A long random userinfo without a colon is a token
 /// (`https://<token>@git.example.com/…`).
-fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usize)> {
+fn userinfo(text: &str, start: usize, end: usize) -> Option<(usize, usize, usize)> {
+    // Web and VCS URLs name versions and branches after `@` in their path (`react@18`,
+    // `repo.git@main`); database and other service URLs do not.
+    let scheme = text[start..end]
+        .trim_end_matches("://")
+        .to_ascii_lowercase();
+    let web = scheme.starts_with("http") || scheme.starts_with("git") || scheme.contains('+');
     let rest = &text[end..];
     let user = rest
         .find(|c: char| c.is_whitespace() || ":/?#@\"'<>[]".contains(c))
@@ -307,33 +314,85 @@ fn userinfo(text: &str, _start: usize, end: usize) -> Option<(usize, usize, usiz
             .rev()
             .find(|&i| b[i] == b'@' && host(b[i + 1]))
     };
+    let special = matches!(b.get(run), Some(b'/' | b'?' | b'#'));
+    let wide = || {
+        let mut hi = (run + MAX_SPECIAL_PASSWORD).min(rest.len());
+        while !rest.is_char_boundary(hi) {
+            hi -= 1;
+        }
+        run + rest[run..hi]
+            .find(|c: char| c.is_whitespace() || "\"'<>".contains(c))
+            .unwrap_or(hi - run)
+    };
+    // The host runs to a port, a path, a query or the end.
+    let host_ends = |at: usize, wide: usize| {
+        let he = (at + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
+        he == wide || matches!(b[he], b':' | b'/' | b'?' | b'#')
+    };
     if let Some(at) = last_at(run) {
+        // `P@ssw0rd#2024@db`: an `@` in a password that goes on past `/`, `?` or `#`. The
+        // later `@` ends it when one short segment (no `/`, `?`, `#`, `=`, `&`) leads to it
+        // and the host before the break has no port; `host/@scope` and `host/?a=b@c` are
+        // the URL's own. In a web or VCS URL with a real host (a dot or `localhost`) before
+        // the break, the later `@` ends the password only when a host follows it (`P@ss.word/2024@db.internal`,
+        // `Fake@pw.x/7@dev:3306`); a version, tag or branch there is the path's
+        // (`git.example.com/tools.git@v1.4`, `unpkg.com/react@18`, `repo.git@feature-login`),
+        // and taking it would make the value `PW@host/…` and leave the password's copies.
+        let ported = |h: &[u8]| {
+            h.iter()
+                .rposition(|&c| c == b':')
+                .is_some_and(|i| i + 1 < h.len() && h[i + 1..].iter().all(u8::is_ascii_digit))
+        };
+        let real = |h: &[u8]| h.contains(&b'.') || h.eq_ignore_ascii_case(b"localhost");
+        let before = &b[at + 1..run];
+        if special && !ported(before) {
+            let wide = wide();
+            let seg = (run + 1..wide)
+                .find(|&i| b"/?#=&".contains(&b[i]))
+                .unwrap_or(wide);
+            let later = (run + 2..seg.min(wide.saturating_sub(1)))
+                .rev()
+                .find(|&i| b[i] == b'@' && host(b[i + 1]) && host_ends(i, wide));
+            if let Some(later) = later {
+                let te = (later + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
+                let port =
+                    b.get(te) == Some(&b':') && b.get(te + 1).is_some_and(u8::is_ascii_digit);
+                if !web || !real(before) || port || host_name(&rest[later + 1..te]) {
+                    return Some((ss, ss + later, ss + later + 1));
+                }
+            }
+        }
         return Some((ss, ss + at, ss + at + 1));
     }
     // `app:Xy7/kL9mQ2@db`: the password goes on past `/`, `?`, `#` to an `@` and a host.
     if run == 0 || b[..run].iter().all(u8::is_ascii_digit) || run == rest.len() {
         return None;
     }
-    let mut hi = (run + MAX_SPECIAL_PASSWORD).min(rest.len());
-    while !rest.is_char_boundary(hi) {
-        hi -= 1;
-    }
-    let wide = run
-        + rest[run..hi]
-            .find(|c: char| c.is_whitespace() || "\"'<>".contains(c))
-            .unwrap_or(hi - run);
+    let wide = wide();
     // The first `@` with a host after it; a later one belongs to the path or query.
     let at = (run..wide.saturating_sub(1)).find(|&i| b[i] == b'@' && host(b[i + 1]))?;
     if rest[..at].contains("://") {
         return None;
     }
-    // The host runs to a port, a path, a query or the end.
-    let he = (at + 1..wide).find(|&i| !host(b[i])).unwrap_or(wide);
-    let after_host = b.get(he).copied();
-    if !(he == wide || matches!(after_host, Some(b':' | b'/' | b'?' | b'#'))) {
-        return None;
-    }
-    Some((ss, ss + at, ss + at + 1))
+    host_ends(at, wide).then_some((ss, ss + at, ss + at + 1))
+}
+
+/// A host after `@` in a URL: `localhost`, an IPv4 address, or a dotted name whose last part
+/// starts with a letter (`db.internal`, `git.example.com`). A version (`v1.4`, `release-1.2`)
+/// or a branch (`main`, `feature-login`) is none.
+fn host_name(t: &str) -> bool {
+    let parts: Vec<&str> = t.split('.').collect();
+    let ipv4 = parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|c| c.is_ascii_digit()));
+    t.eq_ignore_ascii_case("localhost")
+        || ipv4
+        || parts.len() >= 2
+            && parts.iter().all(|p| !p.is_empty())
+            && parts
+                .last()
+                .is_some_and(|p| p.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
 /// A Docker `"auth"` is base64 of `user:password`; a raw random token there counts too.

@@ -22,8 +22,9 @@ import {
   setFindings,
   settleFindings,
 } from './editor/findings';
+import { addManual, clearManual, dropManual, manualExtension, manualField } from './editor/manual';
 import { hoverChip, outputExtension, setOutput, settleOutput } from './editor/output';
-import { addRange, mapRanges, minimalChange, removeOverlapping, selectionToManual, type Range } from './editor/positions';
+import { coversText, minimalChange, selectionToManual, type Range } from './editor/positions';
 import { inputExtensions, outputExtensions } from './editor/setup';
 import { EMPTY_GROUPS, freshKeys, groupFindings, type FindingGroup } from './findings';
 import { buildScanRequest, definitelyTooLarge } from './scan-request';
@@ -42,10 +43,12 @@ const MOMENT_MS = 1500;
 const FLASH_MS = 1800;
 
 export interface SelectionInfo extends Range {
-  /** Overlaps a finding that is redacted already. */
+  /** Redacted findings hold all of it but white space: Redact has nothing to add. */
   covered: boolean;
-  /** Value key of a kept finding it overlaps (Redact then means "stop keeping"). */
+  /** Value key of a kept finding it overlaps (Redact then stops keeping it). */
   keptKey: string | null;
+  /** Holds text that neither a redacted finding nor the kept value covers: Redact adds the selection. */
+  uncovered: boolean;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
@@ -62,7 +65,6 @@ class Workspace {
   tooLarge = $state<{ chars: number; bytes: number | null } | null>(null);
   error = $state(false);
   keep = $state.raw<ReadonlySet<string>>(new Set());
-  manual = $state.raw<readonly Range[]>([]);
   selection = $state.raw<SelectionInfo | null>(null);
   inputFocused = $state(false);
   hovered = $state<string | null>(null);
@@ -108,6 +110,7 @@ class Workspace {
   inputExtensions(): Extension {
     return inputExtensions([
       findingsExtension(),
+      manualExtension(),
       EditorView.updateListener.of((u) => this.#onInput(u)),
       EditorView.domEventHandlers({
         // Every paste goes through the shell's clipboard read, which refuses password-manager
@@ -176,7 +179,7 @@ class Workspace {
       this.#showTooLarge(len, null);
       return null;
     }
-    return buildScanRequest(view.state.doc.toString(), settings.value, this.keep, this.manual);
+    return buildScanRequest(view.state.doc.toString(), settings.value, this.keep, view.state.field(manualField).ranges);
   }
 
   #showTooLarge(chars: number, bytes: number | null) {
@@ -235,7 +238,6 @@ class Workspace {
       const doc = u.state.doc;
       this.length = doc.length;
       this.lines = doc.lines;
-      if (this.manual.length) this.manual = mapRanges(this.manual, (p, a) => u.changes.mapPos(p, a));
       if (doc.length === 0) {
         this.#scheduler.cancel();
         this.response = null;
@@ -244,6 +246,14 @@ class Workspace {
         this.#setOutput('', { spans: [], findings: [], fresh: new Set(), motion: false });
       } else {
         this.stale = this.response !== null;
+        // A selection redaction whose text was deleted with no copy left: if that text comes
+        // back (a cut and paste), it is not redacted any more.
+        if (u.state.field(manualField).lost > u.startState.field(manualField).lost)
+          toasts.show({
+            tone: 'info',
+            title: 'Redaction removed with its text',
+            detail: 'No copy of it is left. If you paste it back, select it and choose Redact again.',
+          });
         const pasted = u.transactions.some((tr) => tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop'));
         if (pasted) {
           this.#moment = 'paste';
@@ -281,17 +291,34 @@ class Workspace {
       return;
     }
     const st = view.state.field(findingsField);
-    let covered = false;
+    // A selection may hold a missed secret next to a found one: it counts as redacted only
+    // when findings cover all of it (the engine merges an overlapping selection with them).
+    const redacted: Range[] = [];
+    const kept: (Range & { key: string })[] = [];
     let keptKey: string | null = null;
     for (const f of this.#findingsIn(r.start, r.end)) {
       const cur = currentRange(st, f);
       if (!cur || cur.to <= r.start || cur.from >= r.end) continue;
-      if (f.kept) keptKey = f.valueKey;
-      else covered = true;
+      if (f.kept) {
+        keptKey = f.valueKey;
+        kept.push({ start: cur.from, end: cur.to, key: f.valueKey });
+      } else redacted.push({ start: cur.from, end: cur.to });
     }
+    const covered = coversText(r, redacted, codeAt);
+    // Redact stops keeping that kept value, so it counts as covered for what is left over.
+    const unkept = kept.filter((k) => k.key === keptKey);
+    const uncovered = !covered && !(unkept.length > 0 && coversText(r, [...redacted, ...unkept], codeAt));
     const prev = this.selection;
-    if (prev && prev.start === r.start && prev.end === r.end && prev.covered === covered && prev.keptKey === keptKey) return;
-    this.selection = { ...r, covered, keptKey };
+    if (
+      prev &&
+      prev.start === r.start &&
+      prev.end === r.end &&
+      prev.covered === covered &&
+      prev.keptKey === keptKey &&
+      prev.uncovered === uncovered
+    )
+      return;
+    this.selection = { ...r, covered, keptKey, uncovered };
   }
 
   /** Findings near a range (by their original offsets; callers re-check with currentRange). */
@@ -348,14 +375,15 @@ class Workspace {
     const view = this.#input;
     if (!view) return;
     this.keep = new Set();
-    this.manual = [];
     this.response = null;
     this.tooLarge = null;
+    // New text, so no file name: open() sets its own after this.
+    this.fileName = null;
     this.#setOutput('', { spans: [], findings: [], fresh: new Set(), motion: false });
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: text },
       selection: { anchor: 0 },
-      effects: [setFindings.of({ findings: [], fresh: new Set() }), EditorView.scrollIntoView(0)],
+      effects: [setFindings.of({ findings: [], fresh: new Set() }), clearManual.of(null), EditorView.scrollIntoView(0)],
       userEvent: 'input.paste',
     });
     this.#output?.dispatch({ effects: EditorView.scrollIntoView(0) });
@@ -447,7 +475,6 @@ class Workspace {
     this.#scheduler.cancel();
     clearTimeout(this.#settleTimer);
     this.keep = new Set();
-    this.manual = [];
     this.response = null;
     this.tooLarge = null;
     this.stale = false;
@@ -505,16 +532,18 @@ class Workspace {
     this.#scheduler.now();
   }
 
-  /** Keep for a manual finding: drop the selection ranges behind it. */
+  /** Keep for a manual finding: drop the selection ranges behind every copy of its value. */
   unredactManual(group: FindingGroup): void {
-    const st = this.#input?.state.field(findingsField);
-    let manual = [...this.manual];
+    const view = this.#input;
+    if (!view) return;
+    const st = view.state.field(findingsField);
+    const effects = [];
     for (const id of group.ids) {
       const f = this.response?.findings[id];
-      const cur = f && st ? currentRange(st, f) : null;
-      if (cur) manual = removeOverlapping(manual, { start: cur.from, end: cur.to });
+      const cur = f ? currentRange(st, f) : null;
+      if (cur) effects.push(dropManual.of({ start: cur.from, end: cur.to }));
     }
-    this.manual = manual;
+    view.dispatch({ effects });
     this.#scheduler.now();
   }
 
@@ -522,12 +551,16 @@ class Workspace {
     const sel = this.selection;
     const view = this.#input;
     if (!sel || !view) return;
-    if (sel.keptKey) this.redactValue(sel.keptKey);
-    else if (!sel.covered) {
-      this.manual = addRange(this.manual, sel);
-      this.#scheduler.now();
+    if (sel.keptKey) {
+      const keep = new Set(this.keep);
+      keep.delete(sel.keptKey);
+      this.keep = keep;
     }
-    view.dispatch({ selection: { anchor: sel.end } });
+    view.dispatch({
+      selection: { anchor: sel.end },
+      effects: sel.uncovered ? addManual.of({ start: sel.start, end: sel.end }) : [],
+    });
+    if (sel.keptKey || sel.uncovered) this.#scheduler.now();
     this.selection = null;
   }
 
@@ -559,8 +592,17 @@ class Workspace {
       toasts.show({ tone: 'warning', title: `At least ${MIN_SESSION_SECRET} characters`, detail: 'Shorter values would match too much.' });
       return false;
     }
+    // A kept value would stay kept, and raw, even once remembered (Keep exempts every finding
+    // of the value): remembering it says it is a secret after all.
+    const st = this.#input?.state.field(findingsField);
+    const kept = new Set<string>();
+    for (const f of this.#findingsIn(range.start, range.end)) {
+      const cur = f.kept && st ? currentRange(st, f) : null;
+      if (cur && cur.from < range.end && range.start < cur.to) kept.add(f.valueKey);
+    }
     const ok = await session.remember(this.inputText(), range.start, range.end, label);
     if (!ok) return false;
+    if (kept.size) this.keep = new Set([...this.keep].filter((k) => !kept.has(k)));
     toasts.show({
       tone: 'success',
       title: 'Remembered for this session',

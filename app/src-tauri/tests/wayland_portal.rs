@@ -391,6 +391,46 @@ fn binding_again_after_a_loss_works() {
     expect_one_press(&s.presses);
 }
 
+/// The same key set again in Settings after a loss: Settings swaps the key as it swaps any key
+/// through the portal (`hotkey::rebind`, the old and the new key the same: unbind, then bind),
+/// and that ends in one fresh session the desktop bound, where presses arrive.
+#[test]
+#[ignore = "needs the mock portal on a private bus: tools/ci/wayland-tests.sh"]
+fn the_same_key_set_again_after_a_loss_binds_again() {
+    let bus = mock_bus("ok");
+    let s = started_hotkey(CALL, REQUEST, BIND);
+    let key = hotkey("Ctrl+Alt+R");
+    let set_again = || {
+        redactor_app::hotkey::rebind(
+            Some(&key),
+            &key,
+            |h| s.hotkey.bind(h).is_ok(),
+            |_| s.hotkey.unbind(),
+        )
+    };
+    assert_eq!(s.hotkey.bind(&key), Ok(()));
+
+    for (lose, after) in [
+        (
+            close_sessions as fn(&Connection, &str),
+            "the desktop closed the session",
+        ),
+        (
+            |bus: &Connection, _: &str| restart(bus),
+            "the portal restarted",
+        ),
+    ] {
+        lose(&bus, &s.owner);
+        expect_one_loss(&s.losses, after);
+        assert!(set_again(), "{after}: the same key binds again");
+        let open = sessions(&bus, &s.owner);
+        assert_eq!(open.len(), 1, "{after}: one fresh session: {open:?}");
+        assert_eq!(open[0].1, "CTRL+ALT+r", "{after}");
+        press(&bus);
+        expect_one_press(&s.presses);
+    }
+}
+
 /// Another program on the same bus sends the portal's signals straight to the hotkey's unique
 /// name (match rules filter only broadcasts): a press, a closed session, a portal that left, and
 /// the answer to a bind. None of them counts.

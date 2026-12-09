@@ -212,19 +212,287 @@ impl PemDetector {
             return Some(body_from + i + end_marker.len());
         }
         // No END marker (truncated paste): cover the base64 body that follows, if there is
-        // enough of it to be key material. Header lines (`Proc-Type: …`) and escaped
-        // newlines (`\n` inside JSON) may sit in between.
+        // enough of it to be key material.
         let body = &text[body_from..limit];
-        let len = body
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || b"+/=\\:-,. \t\r\n\"".contains(b))
-            .count();
-        let b64 = body[..len]
-            .bytes()
-            .filter(|b| b.is_ascii_alphanumeric() || b"+/".contains(b))
-            .count();
-        (b64 >= 64).then(|| body_from + body[..len].trim_end().len())
+        unterminated_body(body)
+            .or_else(|| quoted_body(body))
+            .map(|end| body_from + end)
     }
+}
+
+/// Fewest base64 characters a body without an END marker needs to count as key material.
+const MIN_BODY: usize = 64;
+/// Shortest body line; only the last one may be shorter.
+const MIN_BODY_LINE: usize = 16;
+/// What marks a key's last line as cut off: `MIIE...`, `MIIE..`, `MIIE…`, `MIIE [truncated]`,
+/// `MIIE <snip>`, `MIIE (rest omitted)`, `MIIE etc`, `MIIE --`, `MIIE>`, `MIIE~`.
+const CUT_MARKS: [&str; 9] = ["..", "\u{2026}", "[", "<", "(", "etc", "--", ">", "~"];
+/// Most `Name: value` lines read between the BEGIN marker and the body.
+const MAX_HEADER_LINES: usize = 8;
+
+/// One line of `s` from `i`: where its content starts and ends (blanks, `\r` and a trailing
+/// `\` trimmed), and where the next line starts. A newline or an escaped `\n` (a key inside a
+/// JSON string) ends a line.
+fn pem_line(s: &[u8], i: usize) -> (usize, usize, Option<usize>) {
+    let mut j = i;
+    let (mut e, next) = loop {
+        match s.get(j) {
+            None => break (j, None),
+            Some(b'\n') => break (j, Some(j + 1)),
+            Some(b'\\') if s.get(j + 1) == Some(&b'n') => break (j, Some(j + 2)),
+            Some(_) => j += 1,
+        }
+    };
+    loop {
+        if e >= i + 2 && s[e - 2] == b'\\' && s[e - 1] == b'r' {
+            e -= 2;
+        } else if e > i && matches!(s[e - 1], b'\r' | b' ' | b'\t' | b'\\') {
+            e -= 1;
+        } else {
+            break;
+        }
+    }
+    (i + blanks(&s[i..e]), e, next)
+}
+
+/// Spaces and tabs at the start of `s`.
+fn blanks(s: &[u8]) -> usize {
+    s.iter().take_while(|&&c| c == b' ' || c == b'\t').count()
+}
+
+/// A `Name: value` header line (`Proc-Type: 4,ENCRYPTED`, `Comment: "key"`).
+fn pem_header_line(l: &[u8]) -> bool {
+    let name = l
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
+        .count();
+    name > 0
+        && l[0].is_ascii_alphabetic()
+        && l.get(name) == Some(&b':')
+        && matches!(l.get(name + 1), None | Some(b' ' | b'\t'))
+}
+
+#[derive(PartialEq)]
+enum Piece {
+    /// A full body line: more may follow.
+    More,
+    /// The last body line: a short one, or one a closing quote ends.
+    Last,
+    /// Not body text.
+    Stop,
+}
+
+/// Where a body with no END marker ends when it is written as quoted pieces: Python or JS
+/// string concatenation (`"…\n"` per line, `+` between them) or a JSON array of lines
+/// (`["-----BEGIN …", "…", "…"]`). Each piece is base64 only, closed by its quote (or an
+/// escaped line end), and as long as the first one, which has [`MIN_BODY_LINE`] characters
+/// or more; a shorter piece is the last one when no other quoted piece follows it or when it
+/// reads as key data. A longer piece, a blank line or any other text ends the body. `None` without a quote or with
+/// fewer than [`MIN_BODY`] base64 characters, so a quoted BEGIN marker named in prose gives
+/// no block.
+fn quoted_body(body: &str) -> Option<usize> {
+    let s = body.as_bytes();
+    // Past the quotes, commas, `+`, blanks and (escaped) line ends at `i`: where the next
+    // piece starts, whether it is one, and whether a blank line came first. The first quote
+    // closes a string (the marker's or the last piece's), the second opens the next piece,
+    // which starts right after it even with a `+` (one base64 line in 64 starts with one).
+    // `inside` a key already, a piece may also start after an escaped line end
+    // (`"L0\nL1\n"`).
+    let gap = |mut i: usize, inside: bool| {
+        let (mut lines, mut quotes) = (0, 0);
+        loop {
+            match s.get(i) {
+                Some(b'\\') if matches!(s.get(i + 1), Some(b'n' | b'r')) => i += 2,
+                Some(b'\n') => {
+                    lines += 1;
+                    i += 1;
+                }
+                Some(b'"' | b'\'') => {
+                    quotes += 1;
+                    i += 1;
+                    if quotes == 2 {
+                        let piece = s
+                            .get(i)
+                            .is_some_and(|&c| c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                        return (i, piece, lines > 1);
+                    }
+                }
+                Some(&c) if c.is_ascii_whitespace() || c == b',' || c == b'+' => i += 1,
+                Some(&c) => {
+                    let piece = inside
+                        && i >= 2
+                        && &s[i - 2..i] == b"\\n"
+                        && (c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+                    return (i, piece, lines > 1);
+                }
+                None => return (i, false, lines > 1),
+            }
+        }
+    };
+    let (mut i, mut b64, mut end, mut first) = (0, 0, 0, 0);
+    loop {
+        let (at, quote, blank) = gap(i, first > 0);
+        if !quote || blank && first > 0 {
+            break;
+        }
+        i = at;
+        let run = s[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+            .count();
+        // A cut mark inside the quote (`"MIIE..."`, `"MIIE… [truncated]"`) ends the key there.
+        let after = &s[i + run..];
+        let cut = CUT_MARKS
+            .iter()
+            .any(|m| after[blanks(after)..].starts_with(m.as_bytes()));
+        let closed = matches!(s.get(i + run), Some(b'"' | b'\'' | b'\\')) || cut;
+        if run == 0 || !closed {
+            break;
+        }
+        if first == 0 {
+            if run < MIN_BODY_LINE {
+                break;
+            }
+            first = run;
+        }
+        if run > first {
+            break;
+        }
+        // A shorter piece is the key's last line when no quoted piece follows it, or when it
+        // reads as key data (`=` at the end, `+` or `/`, random); a name (`AdminUserForProd`)
+        // in the strings after a key is none.
+        let last = run < first || cut;
+        let piece = &body[i..i + run];
+        let data = piece.ends_with('=')
+            || piece.contains(['+', '/'])
+            || crate::context::value_score(piece) >= 0.5;
+        if last && !cut && gap(i + run, true).1 && !data {
+            break;
+        }
+        b64 += s[i..i + run].iter().filter(|&&c| c != b'=').count();
+        end = i + run;
+        i = end;
+        if last {
+            break;
+        }
+    }
+    (b64 >= MIN_BODY).then_some(end)
+}
+
+/// Where a body with no END marker ends, or `None` when it holds fewer than [`MIN_BODY`]
+/// base64 characters. It is read line by line: up to [`MAX_HEADER_LINES`] `Name: value`
+/// lines and one blank line, then lines of base64 only, each [`MIN_BODY_LINE`] characters or
+/// more but the last; the first other line or a blank line ends it. The body starts on the
+/// line after the BEGIN marker, or on the marker's own line when that holds only base64 runs
+/// (a key flattened onto one line). A BEGIN marker named in prose so gives no block, and the
+/// question after a cut-off key stays.
+fn unterminated_body(body: &str) -> Option<usize> {
+    let s = body.as_bytes();
+    let (mut b64, mut end) = (0, 0);
+    // One run of base64 (`[st, e)` trimmed): a full line, the last one, or no body text.
+    let mut take = |st: usize, e: usize| {
+        let l = &s[st..e];
+        let run = l
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+            .count();
+        let tail = &l[run..];
+        let closed = matches!(tail.first(), Some(b'"' | b'\'')) || tail.starts_with(b"\\\"");
+        // A last line marked as cut (`MIIE...`, `MIIE… [truncated]`, `MIIE <snip>`), or a full
+        // line of base64 with any text after it, still ends in key data.
+        let cut = CUT_MARKS
+            .iter()
+            .any(|m| tail[blanks(tail)..].starts_with(m.as_bytes()));
+        let marked = !tail.is_empty() && !closed && (cut || run >= MIN_BODY_LINE);
+        if run == 0 || !(tail.is_empty() || closed || marked) {
+            return Piece::Stop;
+        }
+        // A short word on the line after a cut-off key (`thanks`) is the user's.
+        let word = l[0].is_ascii_alphabetic() && l[1..run].iter().all(u8::is_ascii_lowercase);
+        if run < MIN_BODY_LINE && word {
+            return Piece::Stop;
+        }
+        b64 += l[..run].iter().filter(|&&c| c != b'=').count();
+        end = st + run;
+        if closed || marked || run < MIN_BODY_LINE {
+            Piece::Last
+        } else {
+            Piece::More
+        }
+    };
+    let (st, e, mut next) = pem_line(s, 0);
+    let mut piece = Piece::More;
+    if st < e {
+        // The marker's own line goes on: base64 runs split by blanks, or prose.
+        let mut i = st;
+        while i < e && piece == Piece::More {
+            let run = s[i..e]
+                .iter()
+                .position(|&c| c == b' ' || c == b'\t')
+                .map_or(e, |k| i + k);
+            piece = take(i, run);
+            i = run + blanks(&s[run..e]);
+        }
+    } else {
+        let mut headers = 0;
+        while let Some(at) = next {
+            let (st, e, n) = pem_line(s, at);
+            if headers == MAX_HEADER_LINES || !pem_header_line(&s[st..e]) {
+                break;
+            }
+            headers += 1;
+            next = n;
+        }
+        if let Some(at) = next {
+            let (st, e, n) = pem_line(s, at);
+            if st == e {
+                next = n;
+            }
+        }
+    }
+    // A blank line inside the body, when a full line of base64 follows it (a key pasted
+    // double-spaced from a mail); two blank lines end it.
+    let mut took = st < e && piece != Piece::Stop;
+    while piece == Piece::More {
+        let Some(at) = next else { break };
+        let (st, e, n) = pem_line(s, at);
+        if st == e {
+            // A full line, or a short last one with a digit, `+`, `/` or `=` (`thanks` is none),
+            // or 12+ characters with a digit or an inner capital before a cut mark
+            // (`AbCdEfGhIjKl...`; `Anyway...` and `Unfortunately...` are none).
+            let full = n.is_some_and(|m| {
+                let (st, e, _) = pem_line(s, m);
+                let line = &s[st..e];
+                let b64 = line
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || b"+/=".contains(c))
+                    .count();
+                let (l, rest) = line.split_at(b64);
+                let marked = !rest.is_empty()
+                    && CUT_MARKS
+                        .iter()
+                        .any(|m| rest[blanks(rest)..].starts_with(m.as_bytes()));
+                !l.is_empty()
+                    && (rest.is_empty() || marked)
+                    && (l.len() >= MIN_BODY_LINE
+                        || marked
+                            && l.len() >= 12
+                            && l[1..]
+                                .iter()
+                                .any(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                        || l.iter().any(|c| c.is_ascii_digit() || b"+/=".contains(c)))
+            });
+            if full && took {
+                next = n;
+                continue;
+            }
+            break;
+        }
+        piece = take(st, e);
+        took |= piece != Piece::Stop;
+        next = n;
+    }
+    (b64 >= MIN_BODY).then_some(end)
 }
 
 /// Start of each match of `marker`, and where the next one starts (or the text ends).

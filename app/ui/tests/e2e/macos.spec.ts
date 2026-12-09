@@ -84,6 +84,31 @@ test.describe('macOS', () => {
     await expect(sheet).not.toContainText('tray');
   });
 
+  // F19: the shell names the OS at document start (page_os.js), so while app_info is slow (a
+  // cold first start) the page already has Cmd keys and no caption buttons, not Windows ones.
+  test('the_mac_look_before_app_info_answers', async ({ page, problems: _ }) => {
+    await page.goto('/?firstrun&os=macos&appinfo=slow');
+    // Well before the slow app_info answers (APP_INFO_SLOW_MS, 2.5 s).
+    await expect(page.locator('.dock .paste')).toHaveAttribute('title', 'Paste the clipboard and scrub it (Cmd+V)', {
+      timeout: 1_000,
+    });
+    for (const name of ['Minimize', 'Maximize', 'Close']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+    // The panes and Settings too, not only the Dock (A5 of the scripted Mac run, macOS 26: the
+    // input pane's buttons said Ctrl while app_info was slow).
+    await expect(page.getByRole('button', { name: 'Open a text file (Cmd+O)', exact: true })).toBeVisible({ timeout: 1_000 });
+    await expect(page.getByRole('button', { name: 'Paste (Cmd+V)', exact: true })).toBeVisible({ timeout: 1_000 });
+    await expect(page.getByText('Ctrl', { exact: false })).toHaveCount(0);
+    await page.getByTestId('settings-open').click();
+    const sheet = page.getByRole('dialog', { name: 'Settings' });
+    await expect(sheet).toContainText('Stored on this Mac only. Never any text.', { timeout: 1_000 });
+    await page.keyboard.press('Escape');
+    // app_info has not answered yet: the welcome card waits for it.
+    await expect(page.getByTestId('first-run')).toHaveCount(0);
+    const card = page.getByTestId('first-run');
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    await expect(card).toContainText('this Mac');
+  });
+
   test('no_caption_buttons', async ({ page, problems: _ }) => {
     await openMac(page);
     for (const name of ['Minimize', 'Maximize', 'Close']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);

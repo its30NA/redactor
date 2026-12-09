@@ -825,6 +825,13 @@ pub(crate) const TECH_TERMS: &[&str] = &[
     "aes-256-gcm",
 ];
 
+/// More technical words, for a word before prose only (`password: rot13 encoded in the old
+/// config`, `password: mysql8 native auth`). Given as the value in a sentence (`the password
+/// is postgres`), such a word may well be the password, so [`TECH_TERMS`] leaves them out.
+pub(crate) const TECH_WORDS_BEFORE_PROSE: &[&str] = &[
+    "rot13", "pkcs7", "pkcs8", "pkcs12", "win32", "win64", "mysql", "postgres",
+];
+
 /// nsswitch.conf sources (`passwd: files systemd`).
 pub(crate) const NSS_SOURCES: &[&str] = &[
     "files",
@@ -890,6 +897,59 @@ pub(crate) const WEAK_VOID: &[&str] = &[
     "s3",
     "bucket",
     "file",
+];
+
+/// Endings a [`TECH_TERMS`] word takes and stays technical (`utf8mb4`, `Base64Encoded`,
+/// `utf16le`). Compared lowercase with the term cut off.
+pub(crate) const TECH_SUFFIXES: &[&str] = &[
+    "mb3", "mb4", "le", "be", "i", "d", "id", "encoded", "encoding", "decoded", "url", "urlsafe",
+    "hash", "hashed", "string",
+];
+
+/// Words of a password rule: `MinLength8` and `minimum12chars` describe a password, they
+/// are not one.
+pub(crate) const POLICY_WORDS: &[&str] = &[
+    "min",
+    "max",
+    "minimum",
+    "maximum",
+    "length",
+    "len",
+    "char",
+    "chars",
+    "characters",
+    "digits",
+    "letters",
+    "numbers",
+    "symbols",
+    "special",
+    "upper",
+    "lower",
+    "uppercase",
+    "lowercase",
+];
+
+/// Pairs of words that make a sentence where neither word does alone: `same as before`.
+/// `as` alone stays out of [`FUNCTION_WORDS`], so `purple monkey as dishwasher` is still a
+/// passphrase.
+pub(crate) const PROSE_PAIRS: &[(&str, &str)] = &[
+    ("same", "as"),
+    ("as", "before"),
+    ("as", "above"),
+    ("as", "below"),
+    ("as", "discussed"),
+    ("as", "usual"),
+    ("as", "agreed"),
+    // how a secret is kept: `stored as plaintext`, `saved as cleartext`
+    ("stored", "as"),
+    ("saved", "as"),
+    ("kept", "as"),
+    ("sent", "as"),
+    ("encoded", "as"),
+    ("hashed", "as"),
+    ("as", "plaintext"),
+    ("as", "cleartext"),
+    ("as", "plain"),
 ];
 
 /// Articles, pronouns, prepositions and auxiliaries: a multi-word value holding one is a

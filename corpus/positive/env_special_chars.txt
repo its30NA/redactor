@@ -8,6 +8,7 @@ LDAP_PASSWORD="⟦Password|Tr0ub4dor&3⟧"
 SMTP_PASSWORD=⟦Password|a%b^c*d(e)f1⟧
 ADMIN_PASSWORD='⟦Password|$ecret!Pa$$-77⟧'
 BACKUP_PASSWORD="⟦Password|Q!w2#E4$r5%T6^⟧"
+LEGACY_PASSWORD='⟦Password|Ember''Tide36⟧'
 LOG_LEVEL=warn
 TIMEOUT_MS=5000
 UPLOAD_DIR=/srv/app/uploads

@@ -58,7 +58,9 @@ impl Detector for ContextDetector {
         for_each_event(text, |ev| match ev {
             Event::Key(key) => {
                 if let Some(p) = pair(text, &key) {
-                    if let Some(f) = judge_pair(text, &key, &p) {
+                    let first =
+                        || first_word(text, &key, &p).and_then(|w| judge_pair(text, &key, &w));
+                    if let Some(f) = judge_pair(text, &key, &p).or_else(first) {
                         found.push(f);
                     } else if p.value.is_none() && key.class.strength == Strength::Strong {
                         return Some(p.scanned.max(beyond_line(text, &key, &p, &mut found)));
@@ -483,6 +485,102 @@ fn judge_pair(text: &str, key: &Key, p: &RawPair) -> Option<Found> {
         return Some(found(0.45, R_STRONG_PLAIN, ident_check));
     }
     Some(found(0.75, R_STRONG_PLAIN, ident_check))
+}
+
+/// `Password: Xk9#mQ2vL7pR for the vpn`: an unquoted value whose line goes on in words
+/// (`for the vpn`, `(expires in 30 days)`, `, the new one`) reads as a sentence as a whole.
+/// Its first word, cut at the first blank and a trailing `,` or `;`, is the value to judge
+/// when it is shaped like a password or a random token and the words after it read as prose.
+/// A placeholder (`<your pre-shared key>`) is no value, nor is its first word; a name in
+/// capitals with digits (`SHA-256 hashed with bcrypt`, `RS256`) is an algorithm, not a
+/// password, unless it is random.
+fn first_word(text: &str, key: &Key, p: &RawPair) -> Option<RawPair> {
+    let r = p.value.clone().filter(|_| !p.quoted)?;
+    let v = &text[r.clone()];
+    let cut = v.find(char::is_whitespace)?;
+    let w = v[..cut].trim_end_matches([',', ';']);
+    let ok = !w.is_empty()
+        && !w.starts_with(['<', '{'])
+        && !unbalanced(w)
+        && !never_a_value(v, key.class.label)
+        && !bracketed_name(v)
+        && !technical_word(w)
+        && (value_score(w) >= 0.5 || looks_like_password(w) && w.chars().any(char::is_lowercase))
+        && prose_like(&v[cut..]);
+    ok.then(|| RawPair {
+        value: Some(r.start..r.start + w.len()),
+        ..p.clone()
+    })
+}
+
+/// A word that names how a secret is made or checked, not the secret: a technical term
+/// (`argon2id`, `OAuth2`), one in parts (`PBKDF2-SHA256`) or with a known ending (`utf8mb4`,
+/// `Base64Encoded`), a version (`v2.4.1`) or two or more policy words with a number
+/// (`MinLength8`, `minimum12chars`).
+fn technical_word(w: &str) -> bool {
+    let lower = w.to_ascii_lowercase();
+    let version = lower.strip_prefix('v').unwrap_or(&lower);
+    if version.contains('.')
+        && version
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return true;
+    }
+    let term = |p: &str| {
+        is_tech_term(p)
+            || lexicon::TECH_WORDS_BEFORE_PROSE.contains(&p.to_ascii_lowercase().as_str())
+    };
+    if term(w) || w.split(['-', '_']).filter(|p| !p.is_empty()).all(term) {
+        return true;
+    }
+    // A term with a known ending (`utf8mb4`, `Base64Encoded`), a version number (`bcrypt12`,
+    // `mysql8`) or a lowercase word after it (`sha256-hashed`, `sha512crypt`); a rest with
+    // capitals, symbols or letters and digits may be a password that starts with a term
+    // (`Base64Fake!x9`, `scryptMango81`).
+    let terms = lexicon::TECH_TERMS
+        .iter()
+        .chain(lexicon::TECH_WORDS_BEFORE_PROSE);
+    if terms.into_iter().any(|t| {
+        t.len() >= 4 && lower.starts_with(t) && {
+            let rest = &w[t.len()..];
+            let word = rest.strip_prefix(['-', '_']).unwrap_or(rest);
+            lexicon::TECH_SUFFIXES.contains(&lower[t.len()..].as_ref())
+                || !rest.is_empty() && rest.bytes().all(|c| c.is_ascii_digit())
+                || word.bytes().filter(u8::is_ascii_lowercase).count() >= 2
+                    && word
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c == b'-' || c == b'_')
+        }
+    }) {
+        return true;
+    }
+    // Letter runs, split at digits and at a lower-to-upper change.
+    let mut runs: Vec<String> = Vec::new();
+    let mut prev: Option<char> = None;
+    for c in w.chars() {
+        if !c.is_ascii_alphabetic() {
+            if !c.is_ascii_digit() {
+                return false;
+            }
+            prev = None;
+            continue;
+        }
+        let split = prev.is_none_or(|p| p.is_ascii_lowercase() && c.is_ascii_uppercase());
+        if split {
+            runs.push(String::new());
+        }
+        if let Some(r) = runs.last_mut() {
+            r.push(c.to_ascii_lowercase());
+        }
+        prev = Some(c);
+    }
+    // Two words or more: one (`Special2024`) may well be a password.
+    runs.len() >= 2
+        && w.bytes().any(|b| b.is_ascii_digit())
+        && runs
+            .iter()
+            .all(|r| lexicon::POLICY_WORDS.contains(&r.as_str()))
 }
 
 /// The default of `${NAME:-v}`, `${NAME-v}`, `${NAME:=v}` or `${NAME=v}`, as a range of `v`
@@ -1368,7 +1466,9 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
         let open_end = v.ends_with(['(', '[']);
         // In a literal a call takes code arguments: none, a string, a name or `$x`
         // (`getpass()`, `ENV['X']`, `os.getenv(KEY)`), or an index after a code name
-        // (`sys.argv[1]`); `Summer(2024)` and `Hunter[9]Zed[2]` are passwords.
+        // (`sys.argv[1]`); `Summer(2024)` and `Hunter[9]Zed[2]` are passwords. After a code
+        // name, keyword or several arguments are code too (`create(user=user)`,
+        // `dumps(user_id, salt=SALT)`, `PasswordField(max_length=128)`).
         let after = if opener { &v[i + 1..] } else { "" };
         let args = after.strip_suffix([')', ']']).unwrap_or(after);
         let code_args = args.is_empty()
@@ -1378,13 +1478,55 @@ fn expression(v: &str, literal: bool, yaml: bool) -> bool {
             || args.bytes().all(|b| b.is_ascii_digit())
                 && (head.contains(['.', '_'])
                     || head.starts_with(|c: char| c.is_ascii_lowercase())
-                    || !head.bytes().any(|b| b.is_ascii_lowercase()));
+                    || !head.bytes().any(|b| b.is_ascii_lowercase()))
+            || v[i..].starts_with('(')
+                && args.contains([',', '='])
+                && call_head(head)
+                && call_args(args);
         let literal_call = if open_end { code_name(head) } else { code_args };
         if opener && closes && head_ok && (!literal || literal_call) {
             return true;
         }
     }
     false
+}
+
+/// The name of a call with keyword or several arguments, as code writes it: a member path or
+/// snake case (`Token.objects.create`, `get_api_key`), a lowercase word (`create`) or
+/// CamelCase (`PasswordField`), all without digits. A word (`Tulip`, `Summer`) or a mix of
+/// letters and digits (`aB3`) is a password's part.
+fn call_head(h: &str) -> bool {
+    let camel = h.starts_with(|c: char| c.is_ascii_uppercase())
+        && h[1..].bytes().any(|c| c.is_ascii_uppercase())
+        && h[1..].bytes().any(|c| c.is_ascii_lowercase());
+    h.contains(['.', '_'])
+        || !h.bytes().any(|c| c.is_ascii_digit())
+            && (h.starts_with(|c: char| c.is_ascii_lowercase()) || camel)
+}
+
+/// A name as an argument: one case (`user_id`, `scope`, `SALT`), not a mix of cases
+/// (`Harbor`, `dE5`).
+fn arg_name(v: &str) -> bool {
+    is_identifier(v)
+        && !(v.bytes().any(|c| c.is_ascii_uppercase()) && v.bytes().any(|c| c.is_ascii_lowercase()))
+}
+
+/// `user_id, salt=SALT`, `max_length=128`: call arguments, each a name, a member path or a
+/// number, bare or after `name=`.
+fn call_args(args: &str) -> bool {
+    args.split(',').all(|a| {
+        let v = match a.split_once('=') {
+            Some((k, v)) if arg_name(k.trim()) => v.trim(),
+            Some(_) => return false,
+            None => a.trim(),
+        };
+        let n = v.strip_prefix('-').unwrap_or(v);
+        arg_name(v)
+            || KEYWORDS.contains(&v.to_ascii_lowercase().as_str())
+            || member_path(v).is_some()
+            || n.starts_with(|c: char| c.is_ascii_digit())
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    })
 }
 
 /// A name as code writes it: `getpass`, `get_pw`, `os.getenv`, `$pw`, `ENV`. A capitalized
@@ -1556,6 +1698,65 @@ fn prose_like(v: &str) -> bool {
                 || lexicon::FUNCTION_WORDS.contains(&w.as_str())
                 || lexicon_phrase_word(w)
         })
+        // `as requested`, `stored as plaintext`; but `as discussed, bluebird` gives a password.
+        || as_rest(v, &words).is_some_and(|rest| {
+            rest.iter()
+                .all(|w| is_stopword(w) || is_lexicon_word(w) || lexicon_phrase_word(w))
+        })
+}
+
+/// The words of a value left once its `as` phrases are taken out, or `None` without one. A
+/// phrase is `as` at the start with the word after it (`as requested`), `as` before a past
+/// participle (`as configured`), `as` before `per`, `shown`, `seen`, `written` or `given` with
+/// the word after those (`as per email`, `as shown above`), or one of
+/// [`lexicon::PROSE_PAIRS`] (`same as`, `stored as`). A word after the phrase's last word is
+/// taken only when no `,` or `:` ends the phrase and it does not look like a password
+/// (`as given Tulip#Harbor94`, `as seen, letmein`). Elsewhere `as` may be a passphrase's
+/// word (`purple monkey as dishwasher`, `tangled as horse battery`). `words` are the
+/// lowercased words of `v`, as [`prose_like`] makes them.
+fn as_rest<'w>(v: &str, words: &'w [String]) -> Option<Vec<&'w str>> {
+    // The words as written, to see the punctuation after them and the password's shape.
+    let raw: Vec<&str> = v
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .take(words.len())
+        .collect();
+    let participle = |w: &str| w.len() > 4 && w.ends_with("ed");
+    let pointer = |w: &str| matches!(w, "per" | "shown" | "seen" | "written" | "given");
+    // The word at `k` may be taken after the word at `k - 1`.
+    let takes = |k: usize| {
+        k < words.len()
+            && raw.get(k - 1).is_none_or(|p| !p.ends_with([',', ':', ';']))
+            && raw.get(k).is_none_or(|w| {
+                let w = w.trim_end_matches([',', ';', ':', '.']);
+                !(looks_like_password(w) || value_score(w) >= 0.5)
+            })
+    };
+    let mut used = vec![false; words.len()];
+    for i in 0..words.len() {
+        let a = words[i].as_str();
+        let b = words.get(i + 1).map(String::as_str);
+        let pair = b.is_some_and(|b| lexicon::PROSE_PAIRS.contains(&(a, b)));
+        let led =
+            a == "as" && (i == 0 && takes(i + 1) || b.is_some_and(|b| participle(b) || pointer(b)));
+        if pair || led {
+            used[i] = true;
+            if let Some(b) = b {
+                used[i + 1] = true;
+                if a == "as" && pointer(b) && takes(i + 2) {
+                    used[i + 2] = true;
+                }
+            }
+        }
+    }
+    used.contains(&true).then(|| {
+        words
+            .iter()
+            .zip(&used)
+            .filter(|(_, &u)| !u)
+            .map(|(w, _)| w.as_str())
+            .collect()
+    })
 }
 
 /// Ends with sentence punctuation; a last word with digits (`Hello World 123!`) ends a
@@ -2391,6 +2592,208 @@ mod tests {
                     body.push_str(&"a".repeat(len % run.len()));
                     check(&body, &format!("{prefix:?} {run:?} {len} bytes"));
                 }
+            }
+        }
+    }
+
+    /// The engine's output for `text` at `s`.
+    fn scrubbed(text: &str, s: crate::Sensitivity) -> String {
+        crate::Engine::new(crate::EngineConfig::default())
+            .unwrap()
+            .scan(
+                text,
+                &crate::ScanRequest {
+                    sensitivity: Some(s),
+                    ..crate::ScanRequest::default()
+                },
+            )
+            .output
+    }
+
+    const BALANCED_PARANOID: [crate::Sensitivity; 2] =
+        [crate::Sensitivity::Balanced, crate::Sensitivity::Paranoid];
+
+    /// `Password: <value> for the vpn`: words after an unquoted value make the whole rest of
+    /// the line read as a sentence; the first word is still judged as the value, and only it
+    /// is replaced. Values are fake.
+    #[test]
+    fn password_before_trailing_words_is_redacted() {
+        for (line, value) in [
+            ("Password: Xk9#mQ2vL7pR for the vpn", "Xk9#mQ2vL7pR"),
+            (
+                "Password: Xk9#mQ2vL7pR (expires in 30 days)",
+                "Xk9#mQ2vL7pR",
+            ),
+            ("Password: Xk9#mQ2vL7pR, the new one", "Xk9#mQ2vL7pR"),
+            ("pass: Xk9#mQ2vL7pR for prod", "Xk9#mQ2vL7pR"),
+            (
+                "password=Juniper-Coast-55 is the new one",
+                "Juniper-Coast-55",
+            ),
+            ("password=Juniper-Coast-55 token", "Juniper-Coast-55"),
+        ] {
+            let at = line.find(value).unwrap();
+            let (before, after) = (&line[..at], &line[at + value.len()..]);
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(
+                    !out.contains(value) && out.starts_with(before) && out.ends_with(after),
+                    "{line:?} at {s:?}: {out:?}"
+                );
+            }
+        }
+        // Words that are no value stay, whatever follows them.
+        for line in [
+            "password: required for the vpn",
+            "password: same as before",
+            "Passwort: siehe E-Mail",
+            "token: see the wiki",
+            "password: changed yesterday by the admin",
+            "api_key = get_api_key(user, scope)",
+            "psk: <your pre-shared key> for the office",
+            "Password: SHA-256 hashed with bcrypt",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+        // `as` alone does not make a passphrase a sentence; `same as`, `as before` do.
+        for (line, value) in [
+            (
+                "password: purple monkey as dishwasher",
+                "purple monkey as dishwasher",
+            ),
+            ("passphrase: tiger as lamp river", "tiger as lamp river"),
+            (
+                "password: tangled as horse battery",
+                "tangled as horse battery",
+            ),
+            ("password: speed as orange river", "speed as orange river"),
+        ] {
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(value), "{line:?} at {s:?}: {out:?}");
+            }
+        }
+    }
+
+    /// A phrase with `as` does not hide a password standing among its words, and a password
+    /// shaped like a call is no code; 2.2.0 redacted all of these. Values are fake.
+    #[test]
+    fn passwords_among_as_phrases_and_call_shapes_are_redacted() {
+        for (line, secret) in [
+            ("Password: as discussed, Tulip#Harbor94", "Tulip#Harbor94"),
+            ("password: as above Summer2024!", "Summer2024!"),
+            ("pw: as before, Garden#Lamp77", "Garden#Lamp77"),
+            ("password: same as Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+            ("password: stored as Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+            ("pass=aB3(dE5,fG7)", "dE5,fG7"),
+            ("password=Tulip(Harbor,94)", "Harbor,94"),
+            ("password: Summer(2024, 8)", "Summer"),
+            ("pw: as discussed, bluebird", "bluebird"),
+            ("password: as before, letmein", "letmein"),
+            ("password: as usual, Sommerwiese", "Sommerwiese"),
+            (
+                "password: correct-horse-battery-staple, same as before",
+                "correct-horse-battery-staple",
+            ),
+            ("password: stored as letmein", "letmein"),
+            ("password: as given Tulip#Harbor94", "Tulip#Harbor94"),
+            ("password: as shown: Hunter2024!", "Hunter2024!"),
+            ("password: as per Tulip#Harbor94", "Tulip#Harbor94"),
+            ("pw: as given, bluebird", "bluebird"),
+            ("password: as seen, letmein", "letmein"),
+        ] {
+            for s in [
+                crate::Sensitivity::Relaxed,
+                crate::Sensitivity::Balanced,
+                crate::Sensitivity::Paranoid,
+            ] {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(secret), "{line:?} at {s:?}: {out:?}");
+            }
+        }
+    }
+
+    /// A password that is also a technical word (`postgres`, `rot13`) is still one when a
+    /// sentence gives it; 2.2.0 redacted these at the levels named. Values are fake.
+    #[test]
+    fn technical_word_given_as_the_password_is_redacted() {
+        use crate::Sensitivity::{Balanced, Paranoid};
+        for (line, secret, levels) in [
+            (
+                "the default password is postgres",
+                "postgres",
+                &[Paranoid][..],
+            ),
+            ("the password is rot13", "rot13", &[Balanced, Paranoid][..]),
+            (
+                "the password is pkcs12",
+                "pkcs12",
+                &[Balanced, Paranoid][..],
+            ),
+            ("password is win32", "win32", &[Balanced, Paranoid][..]),
+        ] {
+            for &s in levels {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(secret), "{line:?} at {s:?}: {out:?}");
+            }
+        }
+    }
+
+    /// `my`/`our` declare a Perl variable only with a sigil or a list after them
+    /// (`my $password = …`); `my password: …` in a chat or notes is prose. Values are fake.
+    #[test]
+    fn my_before_a_key_is_a_declaration_only_with_a_sigil() {
+        for (line, value) in [
+            ("my password: Tr0ub4dor&3x", "Tr0ub4dor&3x"),
+            (
+                "my password: Tr0ub4dor&3x for the staging db",
+                "Tr0ub4dor&3x",
+            ),
+            ("our wifi password: Xk9#mQ2vL7pR", "Xk9#mQ2vL7pR"),
+        ] {
+            let at = line.find(value).unwrap();
+            let (before, after) = (&line[..at], &line[at + value.len()..]);
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(
+                    !out.contains(value) && out.starts_with(before) && out.ends_with(after),
+                    "{line:?} at {s:?}: {out:?}"
+                );
+            }
+        }
+        for line in [
+            "my $password = $ENV{DB_PASSWORD};",
+            "my $token = get_token($user);",
+            "our $api_key = $config->{api_key};",
+            "my ($user, $password) = @_;",
+            "my password: see the vault",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+    }
+
+    /// A call with keyword or several arguments is code, not a literal password: Django and
+    /// Flask auth code stays intact. `Summer(2024)` is still a password.
+    #[test]
+    fn python_calls_with_keyword_or_several_args_are_code() {
+        for line in [
+            "token = Token.objects.create(user=user)",
+            "token = make_token(user_id=1)",
+            "token = serializer.dumps(user_id, salt=SALT)",
+            "secret = generate_secret(length=32)",
+            "api_key = get_api_key(user, scope)",
+            "password = hash_password(raw, salt=salt)",
+            "password = PasswordField(max_length=128)",
+        ] {
+            assert_eq!(scrubbed(line, crate::Sensitivity::Balanced), line);
+        }
+        for (line, value) in [
+            ("password = Summer(2024)", "Summer(2024)"),
+            ("password = Hunter[9]Zed[2]", "Hunter[9]Zed[2]"),
+        ] {
+            for s in BALANCED_PARANOID {
+                let out = scrubbed(line, s);
+                assert!(!out.contains(value), "{line:?} at {s:?}: {out:?}");
             }
         }
     }

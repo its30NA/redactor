@@ -52,9 +52,33 @@ pub fn page_theme_script(theme: Theme) -> Option<String> {
     Some(include_str!("page_theme.js").replace("__THEME__", name))
 }
 
+/// The script that names this OS to the page at document start (`name` as app_info gives it:
+/// "windows", "macos" or "linux"), so the title bar and the keys are this OS's from the first
+/// frame, not Windows ones until app_info answers (F19). `None` for a name the UI does not know.
+pub fn page_os_script(name: &str) -> Option<String> {
+    crate::os::Os::from_name(name)?;
+    Some(include_str!("page_os.js").replace("__OS__", name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_learns_each_os_from_the_first_frame() {
+        for name in ["windows", "macos", "linux"] {
+            let script = page_os_script(name).expect(name);
+            assert!(script.contains(&format!("value: '{name}'")), "{script}");
+            assert!(!script.contains("__OS__"), "{script}");
+        }
+    }
+
+    #[test]
+    fn no_script_for_a_name_the_ui_would_not_know() {
+        for name in ["", "darwin", "macos'; alert(1); '", "Windows"] {
+            assert_eq!(page_os_script(name), None, "{name}");
+        }
+    }
 
     const DARK: (u8, u8, u8) = (0x07, 0x0a, 0x12);
     const LIGHT: (u8, u8, u8) = (0xf6, 0xf7, 0xfb);

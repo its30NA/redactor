@@ -10,6 +10,14 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// This process's arguments. One that is not valid Unicode is kept lossily (it is never a
+/// flag), where `std::env::args` would panic.
+pub fn args() -> Vec<String> {
+    std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Asks the app to scrub the clipboard.
 pub const SCRUB_FLAG: &str = "--scrub-clipboard";
 

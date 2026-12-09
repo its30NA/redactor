@@ -398,6 +398,132 @@ fn url_password_ends_at_the_last_host_at() {
     }
 }
 
+/// An unencoded `@` in a password that also holds `#`, `/` or `?`: the password runs to the
+/// later `@` across one short segment, so no part of it is left in the output. An `@` that
+/// starts a path segment (`/@scope`) or sits in a query value (`?email=a@…`) is the URL's.
+#[test]
+fn url_password_with_at_and_hash_slash_or_query() {
+    for (text, pw) in [
+        (
+            "DATABASE_URL=postgres://appuser:P@ssw0rd#2024@db.example.com:5432/app\n",
+            "P@ssw0rd#2024",
+        ),
+        (
+            "mysql://root:Adm1n@Synth/42@localhost/app\n",
+            "Adm1n@Synth/42",
+        ),
+        (
+            "mongodb://admin:S3cr3t@Synth?x@cluster0.example.net/db\n",
+            "S3cr3t@Synth?x",
+        ),
+        (
+            "https://u:Synth3ticPw9@registry.example.com/@scope/pkg\n",
+            "Synth3ticPw9",
+        ),
+        (
+            "https://u:Synth3ticPw9@host.example.com/?email=a@example.com\n",
+            "Synth3ticPw9",
+        ),
+        (
+            "https://u:Synth3ticPw9@host.example.com:8443/me@example.com\n",
+            "Synth3ticPw9",
+        ),
+        // A real host (a dot, or `localhost`) before the break and a version or a tag after
+        // the later `@`: that `@` names a version of the path, not the end of the password.
+        (
+            "pip install git+https://deploy:Tulip9Harbor@git.example.com/tools.git@v1.4#egg=tools\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "curl https://u:Tulip9Harbor@unpkg.com/react@18\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "pip install git+https://u:Tulip9Harbor@git.example.com/tools.git@3f9c2ab#egg=tools\n",
+            "Tulip9Harbor",
+        ),
+        (
+            "pip install git+https://u:Tulip9Harbor@git.example.com/tools.git@main\n",
+            "Tulip9Harbor",
+        ),
+        // A host after the later `@`: the password holds `@`, a dot and `/`, `?` or `#`.
+        (
+            "postgres://app:P@ss.word/2024@db.internal/app\n",
+            "P@ss.word/2024",
+        ),
+        (
+            "mysql://u:Fake@1.5/xyz@db.example.com:3306/app\n",
+            "Fake@1.5/xyz",
+        ),
+        (
+            "https://u:Hunt3r@v2.0#x@git.example.com/repo\n",
+            "Hunt3r@v2.0#x",
+        ),
+        (
+            "redis://u:pw@localhost/0@cache:6379\n",
+            "pw@localhost/0",
+        ),
+        // A port after the later `@` makes it a host, whatever its name.
+        (
+            "mysql://app:Fake@pw.x/7@dev:3306/app\n",
+            "Fake@pw.x/7",
+        ),
+        (
+            "postgres://u:P@ss.x/y@10.0.0.1/db\n",
+            "P@ss.x/y",
+        ),
+        // A database URL carries no versions: a bare service name after the later `@` is the
+        // host.
+        (
+            "postgres://app:P@ss.word/2024@db/app\n",
+            "P@ss.word/2024",
+        ),
+        (
+            "redis://:Fake@pw.x/7@cache\n",
+            "Fake@pw.x/7",
+        ),
+        // A branch or tag name after the later `@` (no dot, no port) is the path's.
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@feature-login\n",
+            "FAKEpw123",
+        ),
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@my_branch\n",
+            "FAKEpw123",
+        ),
+        (
+            "pip install git+https://user:FAKEpw123@git.example.com/tools.git@release-1.2\n",
+            "FAKEpw123",
+        ),
+    ] {
+        let out = scan(text);
+        let got: Vec<&str> = out
+            .findings
+            .iter()
+            .filter(|f| f.detector == "url_userinfo_password")
+            .map(|f| &text[f.start..f.end])
+            .collect();
+        assert_eq!(got, [pw], "{text:?}");
+        let host = &text[text.find(pw).unwrap() + pw.len()..];
+        assert!(out.output.ends_with(host), "{text:?}: {}", out.output);
+    }
+}
+
+/// The URL password's other copies in the text are redacted too: the value found in the URL
+/// is the bare password, not the password plus a host and a path.
+#[test]
+fn url_password_copies_are_redacted_when_the_path_holds_an_at() {
+    for text in [
+        "pip install git+https://deploy:Tulip9Harbor@git.example.com/tools.git@v1.4#egg=tools\nretry with Tulip9Harbor\n",
+        "curl https://u:Tulip9Harbor@unpkg.com/react@18\nmysql -h db -u u Tulip9Harbor\n",
+    ] {
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced, Sensitivity::Paranoid] {
+            let out = scan_at(text, s);
+            assert!(!out.output.contains("Tulip9Harbor"), "{s:?} {text:?}: {}", out.output);
+        }
+    }
+}
+
 /// A value longer than its rule's window is found by that rule, not only by the classifier:
 /// the window widens until the match ends inside it.
 #[test]

@@ -118,7 +118,7 @@ pub fn run() -> Result<(), platform::Unavailable> {
             std::thread::spawn(move || {
                 warm.engines.get(true);
             });
-            if cli::scrub_requested(&args()) {
+            if cli::scrub_requested(&cli::args()) {
                 if st.platform.clipboard.needs_focus() {
                     hold_start_scrub(&handle);
                 } else {
@@ -251,6 +251,11 @@ fn create_main_window(app: &AppHandle, settings: &Settings) -> tauri::Result<Web
         Some(script) => builder.initialization_script(&script),
         None => builder,
     };
+    // The page knows this OS from its first frame (its title bar and keys), not from app_info.
+    let builder = match crate::first_frame::page_os_script(st.platform.name) {
+        Some(script) => builder.initialization_script(&script),
+        None => builder,
+    };
     let window = st.platform.webview.prepare(builder).build()?;
     // `System`: the desktop's light or dark preference as the page sees it, read from the new
     // window before the event loop draws it, so a light desktop does not see a dark first frame.
@@ -303,14 +308,6 @@ pub fn notify(app: &AppHandle, body: &str) {
         .title("Redactor")
         .body(body)
         .show();
-}
-
-/// This process's arguments. One that is not valid Unicode is kept lossily (it is never the
-/// flag), where `std::env::args` would panic.
-fn args() -> Vec<String> {
-    std::env::args_os()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect()
 }
 
 /// A hotkey press, the tray's scrub item, `--scrub-clipboard` or the window's "Scrub now".
@@ -497,7 +494,8 @@ fn start_idle_timer(app: AppHandle) {
 /// Validates, applies and stores new settings. The hotkey changes first: if another app holds
 /// the new key, the old one stays registered and nothing else changes. Where the desktop binds
 /// the key (the portal) and refuses the new one, nothing else changes either, and no hotkey is
-/// set until another one is picked.
+/// set until another one is picked. The same key set again while it does not work is
+/// registered again ([`needs_registration`]).
 pub fn apply_settings(app: &AppHandle, incoming: Settings) -> Result<Settings, String> {
     change_settings(app, |_| incoming)
 }
@@ -519,7 +517,8 @@ fn change_settings(
         .map_err(|e| e.to_string())?
         .without_unsupported(st.platform.shield);
 
-    if next.hotkey != prev.hotkey {
+    let active = st.hotkey_active.load(Ordering::SeqCst);
+    if needs_registration(&prev, &next, active) {
         let new_hk = Hotkey::parse(&next.hotkey, os).map_err(|e| e.to_string())?;
         let old = Hotkey::parse(&prev.hotkey, os).ok();
         // The last registration asked for decides whether a key is held afterwards: the new
@@ -574,6 +573,14 @@ fn change_settings(
     Ok(next)
 }
 
+/// Whether a settings change registers the hotkey: a new key, or the same key set again (the
+/// settings come back unchanged) while it does not work: the desktop dropped it, refused it, or
+/// another app held it at start. Any other change leaves a key that does not work alone, so it
+/// never fails with a hotkey refusal or brings up the desktop's shortcut dialog.
+fn needs_registration(prev: &Settings, next: &Settings, active: bool) -> bool {
+    next.hotkey != prev.hotkey || (!active && next == prev)
+}
+
 /// Settings the disk refused.
 const NOT_SAVED: &str = "Settings could not be saved to disk. They hold until Redactor closes.";
 
@@ -593,6 +600,47 @@ pub fn toggle_shield(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_hotkey(hotkey: &str) -> Settings {
+        Settings {
+            hotkey: hotkey.into(),
+            ..Settings::default()
+        }
+    }
+
+    /// After the desktop dropped the key (or another app held it at start), Settings asks for
+    /// the key again: recording the same key must register it again.
+    #[test]
+    fn same_key_while_inactive_registers_again() {
+        let s = with_hotkey("Ctrl+Alt+R");
+        assert!(needs_registration(&s, &s.clone(), false));
+    }
+
+    #[test]
+    fn same_key_while_active_is_left_alone() {
+        let s = with_hotkey("Ctrl+Alt+R");
+        assert!(!needs_registration(&s, &s.clone(), true));
+    }
+
+    #[test]
+    fn a_new_key_registers_whether_or_not_the_old_one_works() {
+        let (prev, next) = (with_hotkey("Ctrl+Alt+R"), with_hotkey("Ctrl+Shift+F9"));
+        assert!(needs_registration(&prev, &next, true));
+        assert!(needs_registration(&prev, &next, false));
+    }
+
+    /// Any other change leaves a key that does not work alone: it never fails a theme change
+    /// with a hotkey refusal, nor brings up the desktop's shortcut dialog.
+    #[test]
+    fn another_change_leaves_an_inactive_key_alone() {
+        let prev = with_hotkey("Ctrl+Alt+R");
+        let next = Settings {
+            theme: crate::settings::Theme::Dark,
+            ..prev.clone()
+        };
+        assert!(!needs_registration(&prev, &next, false));
+        assert!(!needs_registration(&prev, &next, true));
+    }
 
     #[test]
     fn only_the_app_s_own_origin_may_load() {

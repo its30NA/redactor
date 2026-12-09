@@ -1,0 +1,36 @@
+# accounts/models.py
+from django.db import models
+from django.contrib.auth.models import User
+from rest_framework.authtoken.models import Token
+from itsdangerous import URLSafeTimedSerializer
+
+SALT = "email-confirm"
+
+
+class Account(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    password = PasswordField(max_length=128)
+    api_key = models.CharField(max_length=64, blank=True)
+
+
+# accounts/views.py
+def issue_token(user, scope):
+    token = Token.objects.create(user=user)
+    token = make_token(user_id=1)
+    api_key = get_api_key(user, scope)
+    secret = generate_secret(length=32)
+    return token, api_key, secret
+
+
+def confirm_link(user_id):
+    serializer = URLSafeTimedSerializer(app.config.SECRET_KEY)
+    token = serializer.dumps(user_id, salt=SALT)
+    return url_for("confirm", token=token)
+
+
+def set_password(account, raw):
+    salt = bcrypt.gensalt(rounds=12)
+    password = hash_password(raw, salt=salt)
+    password = make_password(raw, hasher=default_hasher)
+    account.password = password
+    account.save(update_fields=["password"])

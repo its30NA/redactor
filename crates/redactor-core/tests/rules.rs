@@ -894,6 +894,245 @@ fn url_userinfo_scan_cap_respects_char_boundaries() {
     }
 }
 
+fn private_key_output(text: &str, s: Sensitivity) -> String {
+    only("private_key")
+        .scan(
+            text,
+            &ScanRequest {
+                sensitivity: Some(s),
+                ..ScanRequest::default()
+            },
+        )
+        .output
+}
+
+/// A BEGIN header named in prose, with no END marker and no key lines after it, is no key:
+/// the sentence and the paragraphs after it stay.
+#[test]
+fn pem_header_in_prose_keeps_the_prose() {
+    for text in [
+        "My key file starts with -----BEGIN RSA PRIVATE KEY----- but openssl says unable to load key. What does this mean\nand how do I convert it to the new format, so that the server accepts it\n\nSecond paragraph here, unrelated to keys at all, with plenty of words in it to read.\n",
+        "The file begins with\n-----BEGIN OPENSSH PRIVATE KEY-----\nand then the base64 body, which I have left out here because it is the real one.\nIs that the right format for the deploy step?\n",
+    ] {
+        for s in [Sensitivity::Balanced, Sensitivity::Paranoid] {
+            assert_eq!(private_key_output(text, s), text, "{s:?}");
+        }
+    }
+}
+
+/// A key cut off before its END marker is covered up to its last base64 line; the question
+/// after it stays. Header lines, an indented body, a key inside a JSON string and a key
+/// flattened onto the marker's line are bodies too.
+#[test]
+fn truncated_pem_stops_at_the_next_prose_line() {
+    let mut g = Gen::named("pem truncated before prose");
+    let (a, b, c) = (g.from(B64, 64), g.from(B64, 64), g.from(B64, 10));
+    let dek = g.hex(16).to_uppercase();
+    for (text, want) in [
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\n{a}\n{b}\n{c}\nWhy does openssl say unable to load key?\nthanks\n"),
+            "[REDACTED: Private Key]\nWhy does openssl say unable to load key?\nthanks\n".to_string(),
+        ),
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\r\n{a}\r\n{b}\r\n\r\nSecond paragraph, no key here.\r\n"),
+            "[REDACTED: Private Key]\r\n\r\nSecond paragraph, no key here.\r\n".to_string(),
+        ),
+        (
+            format!("-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,{dek}\n\n{a}\n{b}\nthanks\nIt fails on the server.\n"),
+            "[REDACTED: Private Key]\nthanks\nIt fails on the server.\n".to_string(),
+        ),
+        (
+            format!("tls:\n  key: |\n    -----BEGIN PRIVATE KEY-----\n    {a}\n    {b}\n  cert: server.crt\n"),
+            "tls:\n  key: |\n    [REDACTED: Private Key]\n  cert: server.crt\n".to_string(),
+        ),
+        (
+            format!(r#"{{"private_key": "-----BEGIN PRIVATE KEY-----\n{a}\n{b}", "client_email": "svc@example.com"}}"#),
+            r#"{"private_key": "[REDACTED: Private Key]", "client_email": "svc@example.com"}"#.to_string(),
+        ),
+        (
+            format!("KEY=-----BEGIN RSA PRIVATE KEY----- {a} {b} {c}\nnext line here\n"),
+            "KEY=[REDACTED: Private Key]\nnext line here\n".to_string(),
+        ),
+    ] {
+        assert_eq!(private_key_output(&text, Sensitivity::Balanced), want, "{text:?}");
+    }
+}
+
+/// A key cut off before its END marker and written as quoted pieces (Python string
+/// concatenation, a JSON array of lines) is covered to its last piece at every level; the
+/// code after it stays. A quoted BEGIN marker named in prose is no key.
+#[test]
+fn truncated_pem_in_quoted_pieces_is_covered() {
+    let mut g = Gen::named("pem truncated in quoted pieces");
+    let (a, b, c) = (g.from(B64, 64), g.from(B64, 64), g.from(B64, 64));
+    for (text, want) in [
+        (
+            format!("key = (\"-----BEGIN RSA PRIVATE KEY-----\\n\"\n       \"{a}\\n\"\n       \"{b}\\n\"\n       \"{c}\\n\"\n)\nprint(key)\n"),
+            "key = (\"[REDACTED: Private Key]\\n\"\n)\nprint(key)\n".to_string(),
+        ),
+        (
+            format!("[\"-----BEGIN RSA PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}\"]\n"),
+            "[\"[REDACTED: Private Key]\"]\n".to_string(),
+        ),
+        (
+            format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{b}\\n\";\nuse(key);\n"),
+            "const key = \"[REDACTED: Private Key]\\n\";\nuse(key);\n".to_string(),
+        ),
+    ] {
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced, Sensitivity::Paranoid] {
+            let out = private_key_output(&text, s);
+            assert_eq!(out, want, "{s:?} {text:?}");
+        }
+    }
+    // A shorter last piece is the key's last line when no string follows it.
+    let short = g.from(B64, 20);
+    for text in [
+        format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{short}\"]\n"),
+        format!("key = (\"-----BEGIN PRIVATE KEY-----\\n\"\n  \"{a}\\n\"\n  \"{b}\\n\"\n  \"{short}\\n\"\n)\n"),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(!out.contains(&short) && !out.contains(&a), "{text:?}: {out:?}");
+    }
+    // A short random last line is the key's even with more strings after it (a dict, a call),
+    // and a piece may hold several lines.
+    for (text, rest) in [
+        (
+            format!("{{\"private_key\": \"-----BEGIN PRIVATE KEY-----\\n\" \"{a}\\n\" \"{b}\\n\" \"{short}\\n\", \"client_email\": \"svc@example.com\"}}\n"),
+            "\"client_email\": \"svc@example.com\"}\n",
+        ),
+        (
+            format!("load_key(\"-----BEGIN PRIVATE KEY-----\\n\" \"{a}\\n\" \"{b}\\n\" \"{short}\\n\", \"rsa\")\n"),
+            "\"rsa\")\n",
+        ),
+        (
+            format!("key = (\"-----BEGIN PRIVATE KEY-----\\n\"\n  \"{a}\\n{b}\\n\"\n  \"{c}\\n{short}\\n\")\n"),
+            ")\n",
+        ),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(
+            [&a, &b, &c, &short].iter().all(|v| !out.contains(v.as_str())) && out.ends_with(rest),
+            "{text:?}: {out:?}"
+        );
+    }
+    // Strings after the key that are no key lines stay: a shorter string with more strings
+    // after it, a longer one, and strings after a blank line.
+    for (text, want) in [
+        (
+            format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}\", \"deploymentServiceAccount2024\", \"AdminUserForProd\", \"Bob\"]\n"),
+            "[\"[REDACTED: Private Key]\", \"deploymentServiceAccount2024\", \"AdminUserForProd\", \"Bob\"]\n".to_string(),
+        ),
+        (
+            format!("[\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{c}{a}\"]\n"),
+            format!("[\"[REDACTED: Private Key]\", \"{c}{a}\"]\n"),
+        ),
+        (
+            format!("key = (\"-----BEGIN RSA PRIVATE KEY-----\\n\"\n       \"{a}\\n\"\n       \"{b}\\n\"\n\n       \"UnrelatedLongStringIdentifierAbc\"\n       \"AnotherUnrelatedLongStringXyz\")\n"),
+            "key = (\"[REDACTED: Private Key]\\n\"\n\n       \"UnrelatedLongStringIdentifierAbc\"\n       \"AnotherUnrelatedLongStringXyz\")\n".to_string(),
+        ),
+    ] {
+        assert_eq!(private_key_output(&text, Sensitivity::Relaxed), want, "{text:?}");
+    }
+    let prose = "The header \"-----BEGIN RSA PRIVATE KEY-----\" is the old format, and \"-----BEGIN PRIVATE KEY-----\" the new one.\n";
+    assert_eq!(private_key_output(prose, Sensitivity::Paranoid), prose);
+}
+
+/// A cut-off key whose last line is marked as cut (`...`, `[truncated]`) or that has one
+/// blank line inside is covered to its last line of key data; the question after it stays.
+#[test]
+fn truncated_pem_with_a_marked_last_line_or_a_blank_line_is_covered() {
+    let mut g = Gen::named("pem truncated marked");
+    let (a, b) = (g.from(B64, 64), g.from(B64, 64));
+    let part = g.from(B64, 20);
+    let short = g.from(B64, 12);
+    for tail in [
+        "...",
+        "\u{2026}",
+        " ...",
+        " [truncated]",
+        " <snip>",
+        " (rest omitted)",
+        "..",
+        " etc",
+        " --",
+        ">",
+        "~",
+    ] {
+        for p in [&part, &short] {
+            let text = format!(
+                "-----BEGIN RSA PRIVATE KEY-----\n{a}\n{b}\n{p}{tail}\nWhy does this fail?\n"
+            );
+            for s in [Sensitivity::Relaxed, Sensitivity::Balanced] {
+                let out = private_key_output(&text, s);
+                assert!(
+                    !out.contains(p.as_str()) && out.ends_with("\nWhy does this fail?\n"),
+                    "{s:?} {text:?}: {out:?}"
+                );
+            }
+        }
+    }
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n{a}\n\n{b}\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(!out.contains(&b) && out.ends_with("]\nthanks\n"), "{out:?}");
+    // Double-spaced, as pasted from a mail: a blank line between every line.
+    let c = g.from(B64, 64);
+    let text =
+        format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{c}\n\n{part}\n\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(
+        [&a, &b, &c, &part]
+            .iter()
+            .all(|v| !out.contains(v.as_str()))
+            && out.ends_with("thanks\n"),
+        "{out:?}"
+    );
+    // Double-spaced with a short last line.
+    let last = format!("{}9=", g.from(B64, 10));
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{last}\n\nthanks\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(!out.contains(&last) && out.ends_with("thanks\n"), "{out:?}");
+    // Double-spaced with a cut mark on the last line; words with a mark after it stay.
+    for marked in [format!("{part}..."), format!("{}...", g.from(B64, 12))] {
+        let text =
+            format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\n{marked}\n\nAnyway...\n");
+        for s in [Sensitivity::Relaxed, Sensitivity::Balanced] {
+            let out = private_key_output(&text, s);
+            let raw = marked.trim_end_matches('.');
+            assert!(
+                !out.contains(raw) && out.ends_with("Anyway...\n"),
+                "{out:?}"
+            );
+        }
+    }
+    let text = format!("-----BEGIN RSA PRIVATE KEY-----\n\n{a}\n\n{b}\n\nUnfortunately...\n");
+    let out = private_key_output(&text, Sensitivity::Relaxed);
+    assert!(out.ends_with("]\n\nUnfortunately...\n"), "{out:?}");
+    // Quoted pieces where a line starts with `+` (one line in 64 does).
+    let plus = format!("+{}", g.from(B64, 63));
+    for text in [
+        format!("KEY = [\"-----BEGIN PRIVATE KEY-----\", \"{a}\", \"{plus}\", \"{b}\", \"{last}\"]\n"),
+        format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{plus}\\n\" +\n  \"{b}\\n\";\n"),
+    ] {
+        let out = private_key_output(&text, Sensitivity::Relaxed);
+        assert!(
+            [&a, &plus, &b].iter().all(|v| !out.contains(v.as_str())),
+            "{text:?}: {out:?}"
+        );
+    }
+    // Quoted pieces with the cut mark inside the last quote.
+    for tail in ["...", "\u{2026}", " [truncated]"] {
+        for p in [&part, &short] {
+            for text in [
+                format!("KEY = [\"-----BEGIN OPENSSH PRIVATE KEY-----\", \"{a}\", \"{b}\", \"{p}{tail}\"]\n"),
+                format!("const key = \"-----BEGIN PRIVATE KEY-----\\n\" +\n  \"{a}\\n\" +\n  \"{p}{tail}\\n\";\n"),
+            ] {
+                let out = private_key_output(&text, Sensitivity::Relaxed);
+                assert!(!out.contains(p.as_str()) && !out.contains(&a), "{text:?}: {out:?}");
+            }
+        }
+    }
+}
+
 /// A JSON or C escape (`\n`, `\t`) or an ANSI colour code glued before a token is a
 /// boundary, not a word character; `\\n` (an escaped backslash, then `n`) is not.
 #[test]

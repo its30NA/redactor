@@ -66,6 +66,27 @@ export function selectionToManual(from: number, to: number, codeAt: (pos: number
   return { start, end };
 }
 
+/**
+ * Whether `covers` hold every character of `r` but white space (the set `selectionToManual`
+ * trims). `codeAt` as there. Stops at the first uncovered character, so a large selection
+ * costs little unless it is covered almost to the end.
+ */
+export function coversText(r: Range, covers: readonly Range[], codeAt: (pos: number) => number): boolean {
+  let pos = r.start;
+  const gap = (to: number) => {
+    for (; pos < to; pos++) if (!isSpace(codeAt(pos))) return true;
+    return false;
+  };
+  for (const c of mergeRanges(covers)) {
+    if (c.end <= pos) continue;
+    if (c.start >= r.end) break;
+    if (gap(c.start)) return false;
+    pos = c.end;
+    if (pos >= r.end) return true;
+  }
+  return !gap(r.end);
+}
+
 /** Sorted, with overlapping and touching ranges merged and empty ones dropped. */
 export function mergeRanges(ranges: readonly Range[]): Range[] {
   const sorted = ranges.filter((r) => r.end > r.start).sort((x, y) => x.start - y.start || x.end - y.end);
@@ -79,6 +100,20 @@ export function mergeRanges(ranges: readonly Range[]): Range[] {
 }
 
 export const addRange = (ranges: readonly Range[], r: Range): Range[] => mergeRanges([...ranges, r]);
+
+/** `ranges` with exactly `r` cut out of them (a range it splits becomes two). */
+export function subtractRange(ranges: readonly Range[], r: Range): Range[] {
+  const out: Range[] = [];
+  for (const m of ranges) {
+    if (m.end <= r.start || m.start >= r.end) {
+      out.push(m);
+      continue;
+    }
+    if (m.start < r.start) out.push({ start: m.start, end: r.start });
+    if (m.end > r.end) out.push({ start: r.end, end: m.end });
+  }
+  return out;
+}
 
 /** Drops every range that overlaps `r` (un-redacting a manual finding). */
 export const removeOverlapping = (ranges: readonly Range[], r: Range): Range[] =>

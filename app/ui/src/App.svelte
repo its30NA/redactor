@@ -33,7 +33,7 @@
   import { hotkeyState, listenForAppStatus } from './lib/app-status.svelte';
   import { listenForClipboardScrubs, scrubClipboardNow } from './lib/clipboard-notices';
   import { appearance, applyAppearance } from './lib/appearance.svelte';
-  import { actionFor, keyOsFrom, keysFor, type Action } from './lib/keys';
+  import { actionFor, keyOsFrom, keysFor, startOs, type Action } from './lib/keys';
   import { shieldNote } from './lib/platform';
   import { session } from './lib/session.svelte';
   import { settings } from './lib/settings.svelte';
@@ -44,8 +44,9 @@
   let info = $state<AppInfo | null>(null);
   /** app_info answered or failed: until then the page does not know what this desktop can do. */
   let infoSettled = $state(false);
-  // Windows rules until app_info answers, so nothing changes on Windows.
-  const keyOs = $derived(keyOsFrom(info?.platform ?? ''));
+  // The OS the shell named at document start until app_info answers (F19); Windows rules where
+  // neither says (a browser), so nothing changes on Windows.
+  const keyOs = $derived(keyOsFrom(info?.platform ?? startOs()));
   // The shield is promised (welcome card, pill) only once app_info says this desktop has it.
   const shieldKnown = $derived(info !== null && shieldNote(info, keyOs) === null);
   // Settings shows whether the hotkey works: app_info's answer, then each `app-status` event.
@@ -326,7 +327,7 @@
   </TitleBar>
 
   <main class="main">
-    <Workspace {info} />
+    <Workspace {info} os={keyOs} />
   </main>
 
   <div class="dock-wrap">
@@ -345,7 +346,7 @@
 
 <Toast />
 
-<SettingsSheet bind:open={settingsOpen} info={settingsInfo} />
+<SettingsSheet bind:open={settingsOpen} info={settingsInfo} os={keyOs} />
 <RememberedSheet bind:open={rememberedOpen} bind:adding={addingSecret} os={keyOs} />
 <CommandPalette bind:open={paletteOpen} {commands} />
 <FirstRun bind:open={firstRunOpen} shield={shieldKnown} os={keyOs} {info} />
